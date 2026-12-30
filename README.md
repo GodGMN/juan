@@ -24,7 +24,7 @@
 
 ## Pick your horse
 
-Docker downloads the weights and starts the [Blood engine](src/main.blood) and [decision API](src/api.blood) locally. From this checkout, use Compose 2.30+ and [export `HF_TOKEN`](INSTALL.md#choose-a-model-from-hugging-face) for private models. Choose one command.
+Docker downloads the weights and starts the [Blood engine](src/main.blood) and [decision API](src/api.blood) locally. With Docker Compose 2.30+, [clone Juan](INSTALL.md#choose-a-model-from-hugging-face) and choose one command. No Hugging Face token required.
 
 **[Juanito](https://huggingface.co/sergiogmn/juan-mini-4b)** · 4B · CPU · 9 GB disk
 

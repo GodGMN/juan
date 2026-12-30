@@ -4,10 +4,11 @@ The Docker build installs a checksum-pinned Blood compiler and builds the binary
 
 ## Choose a model from Hugging Face
 
-Use the [one-command Docker presets](README.md#pick-your-horse) for the three official adapters. Clone this repository first with `git clone https://github.com/GodGMN/juan.git` and enter it with `cd juan`. Private model access requires a Hugging Face read token in the setup environment. If you have the Hugging Face CLI configured, you can export it without typing it in a command.
+Use the [one-command Docker presets](README.md#pick-your-horse) for the three official adapters. All three models are public. You can download them without a Hugging Face account.
 
 ```bash
-export HF_TOKEN="$(python3 -c 'from huggingface_hub import get_token; print(get_token() or "")')"
+git clone https://github.com/GodGMN/juan.git
+cd juan
 ```
 
 The installer pins each file to a repository revision in [models.json](setup/models.json). It verifies sizes and Hub checksums before activation. Each dense checkpoint combines BF16 Qwen3 shards with its rank-32 adapter. Mega uses the two GGUF shards and a separate LoRA and decision head. Setup runs once per cache version under a volume lock. The server mounts the result read-only. Repeating the command uses the cached files.
@@ -20,11 +21,11 @@ Juanito and Juan y Medio use Qwen3 dense weights and default to CPU. Allow at le
 
 Mega Juan Turbo uses Qwen4 MoE and needs a GPU. Its Docker preset targets NVIDIA Ada (SM 89) on Linux with NVIDIA Container Toolkit. It builds kernels from pinned Tintero sources and installs the IQ3_XXS base, n-gram table, final LoRA, mixed head and calibration. Allow 40 GB for weights plus the CUDA build. For AMD, use the [HIP preset](#mega-on-amd).
 
-Only the setup container receives `HF_TOKEN`. Keep it out of Git and avoid sharing resolved Compose output. To inspect progress, use `docker compose -f compose.horse.yaml logs -f` with the same overrides used for startup.
+If you set the optional `HF_TOKEN`, only the setup container receives it. Keep it out of Git and avoid sharing resolved Compose output. To inspect progress, use `docker compose -f compose.horse.yaml logs -f` with the same overrides used for startup.
 
 ## Mega on AMD
 
-Use Linux with a compatible AMD driver and Docker Compose 2.30+. From the Juan checkout, with the same Hugging Face access as above, run this for Strix Halo (gfx1151). For a Radeon RX 7900 XTX, set `export JUAN_HIP_ARCH=gfx1100` first. Choose the render node for your GPU if it differs.
+Use Linux with a compatible AMD driver and Docker Compose 2.30+. From the Juan checkout, run this for Strix Halo (gfx1151). For a Radeon RX 7900 XTX, set `export JUAN_HIP_ARCH=gfx1100` first. Choose the render node for your GPU if it differs.
 
 ```bash
 JUAN_RENDER_GID=$(stat -c %g /dev/dri/renderD128) JUAN_VIDEO_GID=$(stat -c %g /dev/kfd) \
