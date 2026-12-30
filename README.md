@@ -20,7 +20,7 @@ docker compose -f compose.horse.yaml up --build -d
 JUAN_HORSE=medio docker compose -f compose.horse.yaml up --build -d
 ```
 
-Both dense models default to CPU. Allow at least 9 GB or 31 GB respectively for the model volume, plus space for Docker images. CPU prefill can be slow. For NVIDIA or AMD add `-f compose.cuda.yaml` or `-f compose.hip.yaml` after the first filename. See [GPU requirements](INSTALL.md#nvidia-gpu). The 14B GPU path has only been tested with synthetic weights. Its historical FP8 calibration is disabled for BF16.
+Both dense models default to CPU. Allow at least 9 GB or 31 GB respectively for the model volume, plus space for Docker images. CPU prefill can be slow. Allow enough available RAM for the weights plus working memory. Disk paging can stall requests. For NVIDIA or AMD add `-f compose.cuda.yaml` or `-f compose.hip.yaml` after the first filename. See [GPU requirements](INSTALL.md#nvidia-gpu). The 14B GPU path has only been tested with synthetic weights. Its historical FP8 calibration is disabled for BF16.
 
 ### [Mega Juan Turbo](https://huggingface.co/sergiogmn/juan-mega-turbo-35b-a3b) · 35B-A3B
 
@@ -62,7 +62,7 @@ For this ticket, the expected values are `true` and `"Billing"`. Each answer inc
 
 ## Use an existing TypeSafe client
 
-Keep your existing `system_one` calls and set the SDK base URL to Juan's server root, without `/v1`. The SDK requires a key. Use a placeholder because Juan does not authenticate requests. Keep the port private.
+CPU requests can exceed the SDK default timeout of 10 seconds. The example allows two minutes. Keep your existing `system_one` calls and set the SDK base URL to Juan's server root, without `/v1`. The SDK requires a key. Use a placeholder because Juan does not authenticate requests. Keep the port private.
 
 ```bash
 export TYPESAFE_BASE_URL=http://127.0.0.1:8080
@@ -72,7 +72,7 @@ export TYPESAFE_API_KEY=local
 ```python
 from typesafe_sdk import TypeSafeClient, Noul, Choice
 
-client = TypeSafeClient()
+client = TypeSafeClient(timeout=120.0)
 result = client.system_one(
     state={"message": "I was charged twice. Please refund the second payment."},
     questions={
