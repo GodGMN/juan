@@ -116,7 +116,10 @@ def fit(source, predictions, dest):
     if len(items)!=1200 or len(rows)!=len(items) or len({r["id"] for r in rows}) != len(rows):
         raise ValueError("Incomplete probe")
     for item,row in zip(items,rows):
-        if any(item[k]!=row[k] for k in ("id","expected","task")):
+        expected = item["expected"]
+        if expected == "YES" and "SI" in row["result"]["probs"]:
+            expected = "SI"
+        if expected != row["expected"] or any(item[k]!=row[k] for k in ("id","task")):
             raise ValueError("Mismatched probe")
     profile = {"model":PROFILE["model"],"tag":"juan_final_cuda_cal1","temperature_by_family":{}}
     for kind,base in [("bool",1.2),("bool_abstain",1.55),("choice",1.04),("choice_abstain",1.04)]:

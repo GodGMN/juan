@@ -17,7 +17,11 @@ def examples(root, head, count=432, select=None):
     result = []
     with (root/"states.bin").open("rb") as f, torch.no_grad():
         for row, ref in zip(rows, baseline, strict=True):
-            if row["id"] != ref["id"] or row["expected"] != ref["expected"]:
+            # Older native captures used YES for English affirmative answers.
+            observed = ref["result"]["probs"]
+            def api_label(label):
+                return "SI" if label == "YES" and "SI" in observed else label
+            if row["id"] != ref["id"] or api_label(row["expected"]) != ref["expected"]:
                 raise ValueError("Wrong baseline order")
             n, = struct.unpack("<i",f.read(4))
             if n not in (2,3):
@@ -31,7 +35,7 @@ def examples(root, head, count=432, select=None):
             # Verify row alignment and C++/Torch parity before training.
             temperature = 2.445347 if n==3 else 3.161903
             probs = (head(*inputs)[0,keys]/temperature).softmax(0)
-            expected = torch.tensor([ref["result"]["probs"][LABELS[k]] for k in keys])
+            expected = torch.tensor([observed[api_label(LABELS[k])] for k in keys])
             torch.testing.assert_close(probs,expected,rtol=0,atol=.0002)
             if row["task"].startswith("train-") and (select is None or select(row)):
                 result.append((*inputs,torch.tensor([LABELS.index(row["expected"])])))

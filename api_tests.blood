@@ -217,3 +217,40 @@ test "joint calibration separates abstention families and preserves valid mass" 
     assert before.raw == "SI" && after.raw == "?"
     assert before.valid_mass == after.valid_mass
 }
+
+test "native boolean labels are Spanish in both languages even below threshold" {
+    for lang in ["en", "es"] {
+        let q = QuestionSpec { id: "q", kind: DecisionKind.Bool, lang: lang.clone(), question: "OK?", choices: [] }
+        let yes: str = if lang == "en" { "YES" } else { "SI" }
+        let valid: Vec<str> = [yes.clone(), "NO"]
+        let scores: Vec<TokenLogprob> = [
+            TokenLogprob { token: yes.clone(), logprob: -0.5 },
+            TokenLogprob { token: "NO", logprob: -1.0 },
+        ]
+        let r = evaluate_decision(q, valid, scores, 1.0, .None, 0.05)
+        assert r.raw == yes
+        let body = encode_decide_response(ServerConfig {}, 0.0, .None, [r])
+        assert body.contains("\"value\":true,\"raw\":\"SI\"")
+        assert body.contains("\"SI\":") && body.contains("\"NO\":")
+        assert !body.contains("YES")
+        let low = evaluate_decision(q, valid, scores, 1.0, .Some(0.9), 0.05)
+        let rejected = encode_decide_response(ServerConfig {}, 0.0, .Some(0.9), [low])
+        assert rejected.contains("\"value\":null,\"raw\":\"SI\",\"abstained\":true")
+        assert !rejected.contains("YES")
+    }
+}
+
+test "English abstention and user choice text survive label normalization" {
+    let q = QuestionSpec { id: "q", kind: DecisionKind.BoolAbstain, lang: "en", question: "OK?", choices: [] }
+    let unknown = evaluate_decision(q, ["YES", "NO", "?"], [
+        TokenLogprob { token: "?", logprob: -0.02 },
+    ], 1.0, .None, 0.05)
+    let choice = QuestionSpec { id: "c", kind: DecisionKind.Choice, lang: "en", question: "Pick", choices: ["YES", "NO"] }
+    let selected = evaluate_decision(choice, ["A", "B"], [
+        TokenLogprob { token: "A", logprob: -0.02 },
+    ], 1.0, .None, 0.05)
+    let body = encode_decide_response(ServerConfig {}, 0.0, .None, [unknown, selected])
+    assert body.contains("\"value\":null,\"raw\":\"?\",\"abstained\":true")
+    assert body.contains("\"?\":") && body.contains("\"SI\":") && !body.contains("\"YES\":")
+    assert body.contains("\"value\":\"YES\",\"raw\":\"A\"")
+}

@@ -1,6 +1,6 @@
 <h1><img src="assets/juan.png" alt="Juan" width="180"></h1>
 
-**Juan is a Spanish horse. Ask him a yes-or-no question and he answers `SI` or `NO`.** He speaks English too (`YES` or `NO`). Give him a list and he picks a letter. Allow `?` and he can tell you when the text does not say.
+**Juan is a Spanish horse. Ask him a yes-or-no question in English or Spanish and he answers `SI` or `NO`.** Give him a list and he picks a letter. Allow `?` and he can tell you when the text does not say.
 
 Juan packages the [decision harness](api.blood), [Jev-compatible text API](jev.blood), [Blood inference engine](main.blood) and [fine-tuned models](https://huggingface.co/collections/sergiogmn/juan-6b355a460928e785e233bdf4) together. The server keeps both system prompts warm, scores the allowed labels at the final position and returns a typed result and confidence. One binary decision takes one token. There is no chat loop or hosted inference call.
 
@@ -58,7 +58,11 @@ curl -s http://127.0.0.1:8080/v1/decide \
   }'
 ```
 
-For this ticket, the expected values are `true` and `"Billing"`. Each answer includes a confidence score and an `abstained` flag.
+For this ticket, expect `results.refund.raw` to be `"SI"` and the two values to be `true` and `"Billing"`. Each answer includes a confidence score and an `abstained` flag.
+
+For boolean questions, use `value` in your code. It is `true`, `false` or `null` on abstention. The native API uses `SI` and `NO` in both `raw` and the keys of `probs`. A `bool_abstain` question also allows `?`. A confidence threshold can set `value` to `null` while `raw` still shows the winning label.
+
+The `lang` setting selects the prompt. Internally, English prompts score `YES` and Spanish prompts score `SI`. The harness exposes both as `SI` with the original probability. If you previously read `raw == "YES"` or `probs.YES`, switch to `value` or `probs.SI`. The Jev-compatible endpoint is unchanged.
 
 ## Use an existing TypeSafe client
 

@@ -76,6 +76,14 @@ pub fn encode_config_json(cfg: ServerConfig) -> str {
     }
 }
 
+priv fn push_decision_label(mut out: std.bytes.Bytes, token: str) {
+    if token == "YES" {
+        std.json.push_str(mut out, "SI")
+    } else {
+        std.json.push_str(mut out, token)
+    }
+}
+
 pub fn encode_decide_response(
     cfg: ServerConfig,
     latency_ms: f64,
@@ -120,7 +128,7 @@ pub fn encode_decide_response(
             TypedValue.Null => out.push_str("null"),
         }
         out.push_str(",\"raw\":")
-        std.json.push_str(mut out, r.raw)
+        push_decision_label(mut out, r.raw)
         out.push_str(",\"abstained\":")
         if r.abstained { out.push_str("true") } else { out.push_str("false") }
         if r.confidence is .Some(c) {
@@ -137,7 +145,7 @@ pub fn encode_decide_response(
                 if pi > 0u64 {
                     out.push_byte(',')
                 }
-                std.json.push_str(mut out, r.probs[pi].token)
+                push_decision_label(mut out, r.probs[pi].token)
                 out.push_byte(':')
                 push_f64_json(mut out, r.probs[pi].prob)
             }

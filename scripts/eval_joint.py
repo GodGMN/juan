@@ -25,7 +25,8 @@ def request(group):
             spec["choices"] = opts[:-1] if keys[-1]==3 else opts
         spec["type"] = kind + ("_abstain" if keys[-1]==3 else "")
         payload["questions"].append(spec)
-        gold.append(LABELS[keys[answer]])
+        label = LABELS[keys[answer]]
+        gold.append("SI" if label == "YES" else label)
     return payload, gold
 
 

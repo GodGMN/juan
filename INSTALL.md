@@ -175,7 +175,7 @@ export TINTERO_QWEN4_PLE_HOST_MIB=0 TINTERO_QWEN4_PLE_READ_AHEAD=0 TINTERO_QWEN4
 target/juan
 ```
 
-Run `python3 bench/eval_native.py` against each server separately. It compares raw one-token predictions with expected labels and reports abstentions and HTTP timing separately. The public base checkpoint is distinct from a trained Juan adapter.
+Run `python3 bench/eval_native.py` against each server separately. It compares native `raw` predictions with expected labels (English `YES` maps to `SI`) and reports abstentions and HTTP timing separately. The public base checkpoint is distinct from a trained Juan adapter.
 
 ### Juan Qwen4 v5
 

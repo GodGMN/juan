@@ -41,13 +41,14 @@ for row in rows:
     if response.status != 200:
         raise RuntimeError(row["id"], data)
     result = data["results"]["p"]
+    expected = "SI" if row["expected"] == "YES" else row["expected"]
     if args.output:
-        entry = dict(id=row["id"], task=row["task"], expected=row["expected"],
+        entry = dict(id=row["id"], task=row["task"], expected=expected,
                      raw=result["raw"], abstained=result["abstained"], ms=elapsed)
         if args.full:
             entry["result"] = result
         print(json.dumps(entry), file=args.output, flush=True)
-    group.append((result["raw"] == row["expected"], result["abstained"], elapsed))
+    group.append((result["raw"] == expected, result["abstained"], elapsed))
     if len(group) % 50 == 0:
         print(row["task"], len(group), flush=True)
 client.close()
