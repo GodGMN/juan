@@ -18,9 +18,22 @@ Use `docker compose -f compose.horse.yaml down` to stop the stack and retain the
 
 Juanito and Juan y Medio use Qwen3 dense weights and default to CPU. Allow at least 9 GB or 31 GB respectively for the model volume, plus Docker images and enough RAM for weights and working memory. CPU prefill can be slow. For NVIDIA or AMD add `-f compose.cuda.yaml` or `-f compose.hip.yaml` after `-f compose.horse.yaml`. The 14B preset disables the historical FP8 calibration.
 
-Mega Juan Turbo uses Qwen4 MoE and needs a GPU. Its Docker preset targets NVIDIA Ada (SM 89) on Linux with NVIDIA Container Toolkit. It builds kernels from pinned Tintero sources and installs the IQ3_XXS base, n-gram table, final LoRA, mixed head and calibration. Allow 40 GB for weights plus the CUDA build. AMD requires a [separate HIP build](#experimental-qwen4-35b-a3b-on-strix-halo).
+Mega Juan Turbo uses Qwen4 MoE and needs a GPU. Its Docker preset targets NVIDIA Ada (SM 89) on Linux with NVIDIA Container Toolkit. It builds kernels from pinned Tintero sources and installs the IQ3_XXS base, n-gram table, final LoRA, mixed head and calibration. Allow 40 GB for weights plus the CUDA build. For AMD, use the [HIP preset](#mega-on-amd).
 
 Only the setup container receives `HF_TOKEN`. Keep it out of Git and avoid sharing resolved Compose output. To inspect progress, use `docker compose -f compose.horse.yaml logs -f` with the same overrides used for startup.
+
+## Mega on AMD
+
+Use Linux with a compatible AMD driver and Docker Compose 2.30+. From the Juan checkout, with the same Hugging Face access as above, run this for Strix Halo (gfx1151). For a Radeon RX 7900 XTX, set `export JUAN_HIP_ARCH=gfx1100` first. Choose the render node for your GPU if it differs.
+
+```bash
+JUAN_RENDER_GID=$(stat -c %g /dev/dri/renderD128) JUAN_VIDEO_GID=$(stat -c %g /dev/kfd) \
+  docker compose -f compose.horse.yaml -f compose.mega.yaml -f qwen4/compose.hip.yaml up --build -d
+```
+
+The last file replaces NVIDIA device access with KFD and DRI. Docker builds the HIP kernels from pinned Tintero sources and caches them. The setup container prepares the same IQ3_XXS weights, LoRA, joint head and calibration as on NVIDIA. No local ROCm compiler or Tintero checkout is needed. The 40 GB estimate covers model files only. Allow additional space for the ROCm image and build cache.
+
+Check `curl -fsS http://127.0.0.1:8080/health` for `"backend":"hip"` and `"joint_head":true`. For manual builds and preexisting weights see [Qwen4 on Strix Halo](#experimental-qwen4-35b-a3b-on-strix-halo).
 
 ## Local weights
 

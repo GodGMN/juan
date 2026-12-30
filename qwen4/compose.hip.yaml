@@ -1,0 +1,17 @@
+services:
+  juan:
+    build:
+      target: mega-hip
+      args:
+        JUAN_HIP_ARCH: ${JUAN_HIP_ARCH:-gfx1151}
+    gpus: !reset []
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - "${JUAN_RENDER_GID:-render}"
+      - "${JUAN_VIDEO_GID:-video}"
+    environment:
+      JUAN_BACKEND: hip
+      TINTERO_QWEN4_ELASTIC: "0"
+      TINTERO_QWEN4_PLE_READ_AHEAD: "0"

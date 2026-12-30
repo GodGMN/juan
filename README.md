@@ -38,13 +38,13 @@ docker compose -f compose.horse.yaml up --build -d
 JUAN_HORSE=medio docker compose -f compose.horse.yaml up --build -d
 ```
 
-**[Mega Juan Turbo](https://huggingface.co/sergiogmn/juan-mega-turbo-35b-a3b)** · 35B-A3B · NVIDIA Ada · 40 GB disk
+**[Mega Juan Turbo](https://huggingface.co/sergiogmn/juan-mega-turbo-35b-a3b)** · 35B-A3B · NVIDIA Ada or [AMD](INSTALL.md#mega-on-amd) · 40 GB disk
 
 ```bash
 docker compose -f compose.horse.yaml -f compose.mega.yaml up --build -d
 ```
 
-[GPU options](INSTALL.md#choosing-hardware) · Juanito and Juan y Medio also support CUDA and HIP. Mega requires a separate build for AMD.
+[GPU options](INSTALL.md#choosing-hardware) · Juanito and Juan y Medio also support CUDA and HIP. For Mega on AMD, add `-f qwen4/compose.hip.yaml` before `up`.
 
 ## Ask Juan
 

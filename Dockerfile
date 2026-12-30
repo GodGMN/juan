@@ -44,8 +44,9 @@ COPY --from=cuda-build /usr/local/cuda/lib64/libcublas.so.12 /app/libcublas.so.1
 COPY --from=cuda-build /usr/local/cuda/lib64/libcublasLt.so.12 /app/libcublasLt.so.12
 ENV LD_LIBRARY_PATH=/app:/usr/local/nvidia/lib64 JUAN_BACKEND=auto NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
-FROM rocm/dev-ubuntu-24.04:7.2 AS hip
+FROM rocm/dev-ubuntu-24.04:7.2 AS hip-base
 RUN apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/rocm.list -o Dir::Etc::sourceparts=- update && apt-get install -y --no-install-recommends rocblas-dev && rm -rf /var/lib/apt/lists/*
+FROM hip-base AS hip
 WORKDIR /app
 COPY cuda/ cuda/
 RUN ./cuda/build.sh hip && mkdir /models && chown 10001:10001 /models
@@ -70,5 +71,28 @@ COPY --from=mega-build /usr/local/cuda/lib64/libcublas.so.12 /app/libcublas.so.1
 COPY --from=mega-build /usr/local/cuda/lib64/libcublasLt.so.12 /app/libcublasLt.so.12
 COPY --from=tintero /LICENSE /app/LICENSE.tintero
 ENV LD_LIBRARY_PATH=/app:/usr/local/nvidia/lib64 NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+FROM hip-base AS mega-hip-base
+RUN apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/rocm.list -o Dir::Etc::sourceparts=- update && apt-get install -y --no-install-recommends hipblas && rm -rf /var/lib/apt/lists/*
+
+FROM mega-hip-base AS mega-hip-build
+RUN apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/rocm.list -o Dir::Etc::sourceparts=- update && apt-get install -y --no-install-recommends hipblas-dev hipcub-dev rocprim-dev && rm -rf /var/lib/apt/lists/*
+COPY --from=tintero /src /tintero/src
+COPY --from=tintero /include /tintero/include
+COPY qwen4/build-hip.sh qwen4/parallel.patch qwen4/joint.hpp qwen4/prefill.cpp /build/
+ARG JUAN_HIP_ARCH=gfx1151
+RUN bash /build/build-hip.sh /tintero /out
+
+FROM mega-hip-base AS mega-hip
+WORKDIR /app
+COPY --from=build /juan /app/juan
+COPY --from=mega-hip-build /out/libjuan_qwen4_hip.so /app/target/
+COPY --from=tintero /LICENSE /app/LICENSE.tintero
+COPY setup/serve.sh /app/
+ENV LD_LIBRARY_PATH=/app/target:/opt/rocm/lib JUAN_BACKEND=hip JUAN_BIND=0.0.0.0
+USER 10001:10001
+EXPOSE 8080
+HEALTHCHECK --start-period=10m CMD curl -fsS http://127.0.0.1:8080/health || exit 1
+ENTRYPOINT ["sh", "/app/serve.sh"]
 
 FROM runtime AS cpu
