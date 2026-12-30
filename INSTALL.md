@@ -14,6 +14,14 @@ The installer pins each file to a repository revision in [models.json](setup/mod
 
 Use `docker compose -f compose.horse.yaml down` to stop the stack and retain the weights. Include the same GPU overlay used for startup. The stopped setup container may retain the token in Docker metadata until removed. Keep access to the Docker daemon restricted. For another HTTP port prefix the command with `JUAN_PORT=8081`.
 
+## Choosing hardware
+
+Juanito and Juan y Medio use Qwen3 dense weights and default to CPU. Allow at least 9 GB or 31 GB respectively for the model volume, plus Docker images and enough RAM for weights and working memory. CPU prefill can be slow. For NVIDIA or AMD add `-f compose.cuda.yaml` or `-f compose.hip.yaml` after `-f compose.horse.yaml`. The 14B preset disables the historical FP8 calibration.
+
+Mega Juan Turbo uses Qwen4 MoE and needs a GPU. Its Docker preset targets NVIDIA Ada (SM 89) on Linux with NVIDIA Container Toolkit. It builds kernels from pinned Tintero sources and installs the IQ3_XXS base, n-gram table, final LoRA, mixed head and calibration. Allow 40 GB for weights plus the CUDA build. AMD requires a [separate HIP build](#experimental-qwen4-35b-a3b-on-strix-halo).
+
+Only the setup container receives `HF_TOKEN`. Keep it out of Git and avoid sharing resolved Compose output. To inspect progress, use `docker compose -f compose.horse.yaml logs -f` with the same overrides used for startup.
+
 ## Local weights
 
 Place these three files in one directory readable by UID 10001.
@@ -96,7 +104,7 @@ Blood handles the API, tokenizer, weight layout, layer iteration, prefix selecti
 
 ## Strix Halo GPU
 
-The HIP image targets AMD gfx1151 on Linux and uses rocBLAS. The host needs a compatible AMD driver and access to KFD and the render device. Use the render node belonging to the APU. On a Ryzen AI Max+ 395 with Radeon 8060S, Juan 4B ran with the trained weights. The 14B INT4 and INT8 smoke tests used synthetic weights with the full tensor shapes and a separate output head. They verified memory allocation and a known output. Accuracy and performance with trained 14B weights remain untested.
+The HIP image targets AMD gfx1151 on Linux and uses rocBLAS. The host needs a compatible AMD driver and access to KFD and the render device. Use the render node belonging to the APU. On a Ryzen AI Max+ 395 with Radeon 8060S, Juan 4B ran with the trained weights. The 14B INT4 and INT8 smoke tests used synthetic weights with the full tensor shapes and a separate output head. They verified memory allocation and a known output. In a separate Blood HIP INT8 run on a Radeon RX 7900 XTX, trained Juan y Medio weights scored 672/811. That run used a GPU-specific build. The standard HIP image targets Strix Halo.
 
 ```sh
 export JUAN_RENDER_GID=$(stat -c %g /dev/dri/renderD128)
@@ -249,3 +257,74 @@ Quantized kernels can change probabilities with batch shape. Juan repeats an ind
 On Theseus (RTX 4070, CUDA 13.5, base IQ3_XXS), 12 warmed eight-question tickets averaged 1,887 ms with batching off and 790 ms with it on. Expert uploads averaged 14.17 and 2.70 GiB per ticket respectively. All 96 binary labels matched at the 0.5 threshold. The largest absolute probability difference was 0.238. Across 48 independent tickets, both runs returned 47 matching labels and one low-mass rejection. Validate calibrated thresholds on the trained checkpoint before deployment.
 
 To repeat the longer run, start the 4070 profile with context sharing off and run `python3 scripts/bench_groups.py --grouped-only --output grouped.jsonl`. The 125 measured requests took 98.34 seconds for 1,000 decisions on the base model. The script excludes one warmup ticket.
+
+## Route a support ticket
+
+```bash
+curl -s http://127.0.0.1:8080/v1/decide \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "lang": "en",
+    "context": "I was charged twice. Please refund the second payment.",
+    "min_confidence": 0.85,
+    "questions": [
+      {"id": "refund", "type": "bool", "question": "Does the customer want a refund?"},
+      {"id": "team", "type": "choice_abstain", "question": "Which team should handle this?", "choices": ["Support", "Billing", "Sales"]}
+    ]
+  }'
+```
+
+For this ticket, expect `results.refund.raw` to be `"SI"` and the two values to be `true` and `"Billing"`. Each answer includes a confidence score and an `abstained` flag.
+
+For boolean questions, use `value` in your code. It is `true`, `false` or `null` on abstention. The native API uses `SI` and `NO` in both `raw` and the keys of `probs`. A `bool_abstain` question also allows `?`. A confidence threshold can set `value` to `null` while `raw` still shows the winning label.
+
+The `lang` setting selects the prompt. Internally, English prompts score `YES` and Spanish prompts score `SI`. The harness exposes both as `SI` with the original probability. If you previously read `raw == "YES"` or `probs.YES`, switch to `value` or `probs.SI`. The Jev-compatible endpoint is unchanged.
+
+## Use an existing TypeSafe client
+
+CPU requests can exceed the SDK default timeout of 10 seconds. The example allows two minutes. Keep your existing `system_one` calls and set the SDK base URL to Juan's server root, without `/v1`. The SDK requires a key. Use a placeholder because Juan does not authenticate requests. Keep the port private.
+
+```bash
+export TYPESAFE_BASE_URL=http://127.0.0.1:8080
+export TYPESAFE_API_KEY=local
+```
+
+```python
+from typesafe_sdk import TypeSafeClient, Noul, Choice
+
+client = TypeSafeClient(timeout=120.0)
+result = client.system_one(
+    state={"message": "I was charged twice. Please refund the second payment."},
+    questions={
+        "refund": Noul(instructions="Does the customer want a refund?"),
+        "team": Choice(instructions="Which team should handle this?", criteria={
+            "billing": "Payments and refunds", "support": "Technical support",
+        }),
+    },
+)
+print(result.answers["team"].choice)
+```
+
+For direct HTTP calls, use `POST /v1/decide`. It accepts both Juan's native payload above and TypeSafe's `state` with named `questions`. The SDK uses `POST /v1/systemone` for the latter. Both routes accept zstd. `GET /v1/models` lists the loaded model. Aliases starting with `jev-` select that same local model and responses report its actual name.
+
+- `noul` returns the probability of yes. `choice` preserves your keys. `score` returns the probability-weighted mean of your zero-based rubric (1–10 levels). Confidence is the highest option probability.
+- A single option is deterministic. For 11–255 choices, Juan estimates probabilities across groups of up to ten using the first option as a shared reference. Each additional group requires another inference. `usage` counts logical prompt tokens including cached prefixes and one output token per inference.
+- Juan's local size limits and minimum valid token mass apply. Insufficient mass returns HTTP 422. Media assets and `box` questions return HTTP 400. Text compatibility does not imply identical predictions or calibration.
+
+CUDA and HIP automatically process up to eight compatible questions together per request. Send multiple questions with the same context to use [parallel inference](#measuring-grouped-decisions).
+
+## Benchmark details
+
+| Model | Correct | Accuracy | AG News | BoolQ | XNLI ES | StrategyQA | Business ES |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Clef-2 | 712/811 | 87.79% | 91.5% | 92.5% | 84.0% | 79.3% | 93.4% |
+| Jev 1.14.0 | 711/811 | 87.67% | 88.0% | 95.0% | 83.5% | 80.0% | 95.1% |
+| Mega Juan Turbo | 694/811 | 85.57% | 90.5% | 94.0% | 80.0% | 72.0% | 93.4% |
+| Juan y Medio | 674/811 | 83.11% | 89.5% | 87.0% | 81.5% | 71.3% | 83.6% |
+| Juanito | 634/811 | 78.18% | 88.0% | 88.0% | 65.0% | 68.0% | 82.0% |
+
+We scored exact labels on [811 English and Spanish questions](bench/eval_ood_811.json), including expected abstentions. See the [per-task counts and dataset checksum](bench/results/juan-family-811.json).
+
+Juanito and Juan y Medio are v4 runs with vLLM on an NVIDIA L4, with FP8 for the 14B. Mega Juan Turbo used the final LoRA, mixed decision head and frozen calibration on Blood with IQ3_XXS and a Radeon RX 7900 XTX. Clef-2 used Q4_K_M with llama.cpp. Jev used the TypeSafe API.
+
+[Juan v4 accuracy and calibration](assets/juan-v4-benchmark.png) · [Juan v4 vs. TypeSafe Jev on out-of-distribution data](assets/juan-v4-vs-jev-ood.png)
