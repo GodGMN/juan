@@ -1,0 +1,249 @@
+namespace juan
+
+priv fn push_f64_json(mut out: std.bytes.Bytes, x: f64) {
+    let s: str = ""
+    std.text.push_f64_shortest(mut s, x)
+    out.push_str(s)
+}
+
+pub fn encode_error_json(code: str, message: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(code.len() + message.len() + 64u64)
+    out.push_str("{\"error\":{\"code\":")
+    std.json.push_str(mut out, code)
+    out.push_str(",\"message\":")
+    std.json.push_str(mut out, message)
+    out.push_str("}}")
+    try {
+        out.to_str()?
+    } catch {
+        std.Malformed { .. } => "{\"error\":{\"code\":\"internal\",\"message\":\"encode error\"}}",
+    }
+}
+
+pub fn encode_health_json(cfg: ServerConfig) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(160u64)
+    out.push_str("{\"ok\":true,\"service\":\"juan\",\"model\":")
+    std.json.push_str(mut out, cfg.model)
+    out.push_str(",\"backend\":")
+    std.json.push_str(mut out,cfg.backend)
+    if cfg.joint_head { out.push_str(",\"joint_head\":true") }
+    out.push_str(if cfg.continuous_batching { ",\"continuous_batching\":true" } else { ",\"continuous_batching\":false" })
+    out.push_str(",\"calibration_tag\":")
+    std.json.push_str(mut out, cfg.calibration.tag)
+    out.push_byte('}')
+    try {
+        out.to_str()?
+    } catch {
+        std.Malformed { .. } => "{\"ok\":true}",
+    }
+}
+
+pub fn encode_config_json(cfg: ServerConfig) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(384u64)
+    out.push_str("{\"model\":")
+    std.json.push_str(mut out, cfg.model)
+    out.push_str(",\"default_lang\":")
+    std.json.push_str(mut out, cfg.default_lang)
+    out.push_str(",\"limits\":{\"max_context_bytes\":")
+    out.push_u64(cfg.max_context_bytes)
+    out.push_str(",\"max_context_tokens\":")
+    out.push_u64(cfg.max_context_tokens)
+    out.push_str(",\"max_questions\":")
+    out.push_u64(cfg.max_questions)
+    out.push_str(",\"max_choices\":10,\"max_question_bytes\":")
+    out.push_u64(cfg.max_question_bytes)
+    out.push_str(",\"max_choice_bytes\":")
+    out.push_u64(cfg.max_choice_bytes)
+    out.push_str("},\"calibration\":{\"tag\":")
+    std.json.push_str(mut out, cfg.calibration.tag)
+    out.push_str(",\"global\":")
+    push_f64_json(mut out, cfg.calibration.global_temp)
+    out.push_str(",\"binary\":")
+    push_f64_json(mut out, cfg.calibration.binary_temp)
+    if cfg.calibration.abstain_temp > 0.0 {
+        out.push_str(",\"bool_abstain\":")
+        push_f64_json(mut out, cfg.calibration.abstain_temp)
+    }
+    out.push_str(",\"choice\":")
+    push_f64_json(mut out, cfg.calibration.choice_temp)
+    out.push_str("},\"min_valid_mass\":")
+    push_f64_json(mut out, cfg.min_valid_mass)
+    out.push_byte('}')
+    try {
+        out.to_str()?
+    } catch {
+        std.Malformed { .. } => "{}",
+    }
+}
+
+pub fn encode_decide_response(
+    cfg: ServerConfig,
+    latency_ms: f64,
+    min_confidence: Option<f64>,
+    results: Vec<DecisionResult>,
+) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512u64 + results.len() * 192u64)
+    out.push_str("{\"model\":")
+    std.json.push_str(mut out, cfg.model)
+    out.push_str(",\"latency_ms\":")
+    push_f64_json(mut out, round4(latency_ms))
+    out.push_str(",\"calibration\":{\"global\":")
+    push_f64_json(mut out, cfg.calibration.global_temp)
+    out.push_str(",\"binary\":")
+    push_f64_json(mut out, cfg.calibration.binary_temp)
+    if cfg.calibration.abstain_temp > 0.0 {
+        out.push_str(",\"bool_abstain\":")
+        push_f64_json(mut out, cfg.calibration.abstain_temp)
+    }
+    out.push_str(",\"choice\":")
+    push_f64_json(mut out, cfg.calibration.choice_temp)
+    out.push_str("},\"min_confidence\":")
+    match min_confidence {
+        .Some(v) => push_f64_json(mut out, v),
+        .None => out.push_str("null"),
+    }
+    out.push_str(",\"results\":{")
+
+    for i in 0..results.len() {
+        if i > 0u64 {
+            out.push_byte(',')
+        }
+        let r: DecisionResult = results[i]
+        std.json.push_str(mut out, r.id)
+        out.push_str(":{\"value\":")
+        match r.value {
+            TypedValue.Bool { val } => {
+                if val { out.push_str("true") } else { out.push_str("false") }
+            },
+            TypedValue.Text { val } => std.json.push_str(mut out, val),
+            TypedValue.Int { val } => out.push_i64(val),
+            TypedValue.Null => out.push_str("null"),
+        }
+        out.push_str(",\"raw\":")
+        std.json.push_str(mut out, r.raw)
+        out.push_str(",\"abstained\":")
+        if r.abstained { out.push_str("true") } else { out.push_str("false") }
+        if r.confidence is .Some(c) {
+            out.push_str(",\"confidence\":")
+            push_f64_json(mut out, c)
+        }
+        if r.valid_mass is .Some(vm) {
+            out.push_str(",\"valid_mass\":")
+            push_f64_json(mut out, vm)
+        }
+        if !r.probs.is_empty() {
+            out.push_str(",\"probs\":{")
+            for pi in 0..r.probs.len() {
+                if pi > 0u64 {
+                    out.push_byte(',')
+                }
+                std.json.push_str(mut out, r.probs[pi].token)
+                out.push_byte(':')
+                push_f64_json(mut out, r.probs[pi].prob)
+            }
+            out.push_byte('}')
+        }
+        if r.abstain_reason is .Some(reason) {
+            out.push_str(",\"abstain_reason\":")
+            std.json.push_str(mut out, reason)
+        }
+        out.push_byte('}')
+    }
+
+    out.push_str("}}")
+    try {
+        out.to_str()?
+    } catch {
+        std.Malformed { .. } => "{\"error\":{\"code\":\"internal\",\"message\":\"encode error\"}}",
+    }
+}
+
+priv fn json_response(status: u16, move body: str) -> http.Response {
+    http.Response {
+        status,
+        content_type: "application/json; charset=utf-8",
+        headers: "",
+        body: http.Body.Text(body),
+    }
+}
+
+pub layer JuanApp(move cfg: ServerConfig): http.App needs { Predictor, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/health", 1u32)?
+        b.add(http.Method.Get, "/v1/config", 2u32)?
+        b.add_with_plan(http.Method.Post, "/v1/decide", 3u32, http.BodyPlan.Worker {})?
+        b.add_with_plan(http.Method.Post, "/v1/systemone", 4u32, http.BodyPlan.Worker {})?
+        b.add(http.Method.Get, "/v1/models", 5u32)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        match req.route_id() {
+            1u32 => json_response(200u16, encode_health_json(cfg)),
+            2u32 => json_response(200u16, encode_config_json(cfg)),
+            5u32 => models_response(cfg),
+            3u32 => decision_response(req,cfg,false),
+            4u32 => decision_response(req,cfg,true),
+            _ => json_response(404u16, encode_error_json("not_found", "Unknown route")),
+        }
+    }
+}
+
+pub fn execute_batch(cfg: ServerConfig, req: DecideRequest) -> Vec<DecisionResult> needs { Predictor } fails { InvalidModel } {
+    let results: Vec<DecisionResult> = []
+    let cache = BatchCache {}
+    let prompts: Vec<BuiltPrompt> = []
+    for q in req.questions { prompts.push(build_prompt(q,req.context)) }
+    let scores = Predictor.predict(prompts,mut cache)?
+    for i in 0u64..req.questions.len() {
+        let q = req.questions[i]
+        let bias = if q.kind == DecisionKind.BoolAbstain { cfg.calibration.bool_abstain_bias } else { cfg.calibration.choice_abstain_bias }
+        results.push(evaluate_with_bias(q,prompts[i].valid_tokens,scores[i],temp_for_kind(cfg.calibration,q.kind),bias,req.min_confidence,cfg.min_valid_mass))
+    }
+    results
+}
+
+priv fn decision_response(req: http.Request, cfg: ServerConfig, named: bool) -> http.Response needs { Predictor, std.sys.Clock } {
+    let encoding = req.header("Content-Encoding") ?? "identity"
+    if encoding == "zstd" {
+        let decoded = try { std.compress.zstd.decompress(req.body_bytes(),1_048_576)? } catch {
+            e => { let _ = e; return detail_response(400u16,"Invalid or oversized zstd body") },
+        }
+        return decide_body(decoded,cfg,named)
+    }
+    if encoding != "identity" { return detail_response(415u16,"Unsupported content encoding") }
+    decide_body(req.body_bytes(),cfg,named)
+}
+
+priv fn decide_body(raw: [u8], cfg: ServerConfig, named: bool) -> http.Response needs { Predictor, std.sys.Clock } {
+    let compat = named || try { std.json.Cursor.new(raw).opt_field("state")? is .Some(_) } catch { std.json.Bad { .. } => false }
+    if compat {
+        return try { json_response(200u16,named_batch(raw,cfg)?) } catch {
+            std.json.Bad { .. } => detail_response(400u16,"Invalid request JSON or field type"),
+            BadQuestion { detail } => detail_response(400u16,detail),
+            InvalidModel { detail } => detail_response(422u16,detail),
+        }
+    }
+    let t0: u64 = std.sys.Clock.now()
+    let parsed: DecideRequest = try {
+        parse_and_validate_request(raw, cfg)?
+    } catch {
+        ValidationError { status, code, message } => {
+            return json_response(status, encode_error_json(code, message))
+        },
+    }
+    let min_conf: Option<f64> = parsed.min_confidence
+    let results: Vec<DecisionResult> = try {
+        execute_batch(cfg, parsed)?
+    } catch {
+        InvalidModel { detail } => {
+            return json_response(422u16, encode_error_json("prediction_error", detail))
+        },
+    }
+    let t1: u64 = std.sys.Clock.now()
+    let elapsed_ns: u64 = if t1 >= t0 { t1 - t0 } else { 0u64 }
+    let latency_ms: f64 = elapsed_ns.to_f64() / 1_000_000.0
+    json_response(200u16, encode_decide_response(cfg, latency_ms, min_conf, results))
+}

@@ -1,0 +1,432 @@
+namespace juan
+
+priv fn bf16(w: [u8], i: u64) -> f64 {
+    std.f32.from_bits((w[i].to_u32() << 16u32) | (w[i+1].to_u32() << 24u32)).to_f64()
+}
+
+priv fn zeros(n: u64) -> Vec<f64> {
+    let v = Vec.with_capacity<f64>(n)
+    for _i in 0..n { v.push(0.0) }
+    v
+}
+
+priv fn project(w: [u8], offset: u64, x: [f64], cols: u64, rows: u64) -> Vec<f64> needs { std.tasks.Tasks } {
+    let count = x.len()/cols
+    if count == 1 { return project_last(w,offset,x,rows) }
+    let tiles = (count+23)/24
+    let packed = Vec.with_capacity<simd<f32,8>>(tiles*cols*3)
+    for tile in 0..tiles {
+        for j in 0..cols {
+            for group in 0u64..3u64 {
+                let lanes: [f32;8] = [0.0f32;8]
+                for lane in 0u64..8u64 {
+                    let i = tile*24 + group*8 + lane
+                    if i < count { lanes[lane] = x[i*cols+j].to_f32() }
+                }
+                packed.push(std.simd.f32x8.from_array(lanes))
+            }
+        }
+    }
+    let y = zeros(count*rows)
+    let chunk = 32u64*count
+    std.tasks.par_for_chunks_mut(mut y,chunk,|block: u64, mut part: [f64]| {
+        for tile in 0..tiles {
+            let input = tile*cols*3
+            for r in 0..part.len()/count {
+                let start = offset + 2*((block*32+r)*cols)
+                let a = std.simd.f32x8.splat(0.0f32)
+                let b = a
+                let c = a
+                let j = 0u64
+                while j+1 < cols {
+                    let word = std.bytes.load_u32_le(w,start+2*j)
+                    let lo = std.simd.f32x8.splat(std.f32.from_bits(word << 16u32))
+                    let hi = std.simd.f32x8.splat(std.f32.from_bits(word & 0xffff0000u32))
+                    let p = input+3*j
+                    a = std.simd.f32x8.fma(lo,packed[p],a)
+                    b = std.simd.f32x8.fma(lo,packed[p+1],b)
+                    c = std.simd.f32x8.fma(lo,packed[p+2],c)
+                    a = std.simd.f32x8.fma(hi,packed[p+3],a)
+                    b = std.simd.f32x8.fma(hi,packed[p+4],b)
+                    c = std.simd.f32x8.fma(hi,packed[p+5],c)
+                    j = j+2
+                }
+                if j < cols {
+                    let scale = std.simd.f32x8.splat(bf16(w,start+2*j).to_f32())
+                    let p = input+3*j
+                    a = a+scale*packed[p]
+                    b = b+scale*packed[p+1]
+                    c = c+scale*packed[p+2]
+                }
+                let sums: [simd<f32,8>;3] = [a,b,c]
+                for lane in 0u64..24u64 {
+                    let i = tile*24+lane
+                    if i >= count { break }
+                    part[r*count+i] = std.simd.f32x8.lane(sums[lane/8],lane%8).to_f64()
+                }
+            }
+        }
+    })
+    let out = zeros(y.len())
+    for i in 0..count {
+        for r in 0..rows { out[i*rows+r] = y[r*count+i] }
+    }
+    out
+}
+
+priv fn project_last(w: [u8], offset: u64, x: [f64], rows: u64) -> Vec<f64> needs { std.tasks.Tasks } {
+    let cols = x.len()
+    let y = zeros(rows)
+    std.tasks.par_for_chunks_mut(mut y,128,|block: u64, mut part: [f64]| {
+        for r in 0..part.len() {
+            let start = offset + 2*((block*128+r)*cols)
+            let sum = 0.0
+            let j = 0u64
+            let odd = 0.0
+            while j+1 < cols {
+                let word = std.bytes.load_u32_le(w,start+2*j)
+                sum = sum + std.f32.from_bits(word << 16u32).to_f64()*x[j]
+                odd = odd + std.f32.from_bits(word & 0xffff0000u32).to_f64()*x[j+1]
+                j = j+2
+            }
+            if j < cols { sum = sum + bf16(w,start+2*j)*x[j] }
+            sum = sum+odd
+            part[r] = sum
+        }
+    })
+    y
+}
+
+priv fn rms(w: [u8], offset: u64, x: [f64], width: u64) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(x.len())
+    for i in 0..x.len()/width {
+        let sum = 0.0
+        for j in 0..width {
+            let a = x[i*width+j]
+            sum = sum + a*a
+        }
+        let scale = 1.0/std.f64.sqrt(sum/width.to_f64()+0.000001)
+        for j in 0..width { out.push(x[i*width+j]*scale*bf16(w,offset+2*j)) }
+    }
+    out
+}
+
+priv fn rotate(mut x: Vec<f64>, heads: u64, s: Shape, past: u64) {
+    let half = s.dim/2
+    for j in 0..half {
+        let freq = std.f64.pow(s.theta, -j.to_f64()/half.to_f64())
+        for i in 0..x.len()/(heads*s.dim) {
+            let a = (past+i).to_f64()*freq
+            let co = std.f64.cos(a)
+            let si = std.f64.sin(a)
+            for h in 0..heads {
+                let p = (i*heads+h)*s.dim+j
+                let l = x[p]
+                let r = x[p+half]
+                x[p] = l*co-r*si
+                x[p+half] = r*co+l*si
+            }
+        }
+    }
+}
+
+priv fn attend(s: Shape, q: [f64], k: [f64], v: [f64]) -> Vec<f64> {
+    let y = zeros(q.len())
+    let n = q.len()/(s.heads*s.dim)
+    let total_tokens = k.len()/(s.kv*s.dim)
+    let past = total_tokens-n
+    let scores = zeros(total_tokens)
+    let scale = 1.0/std.f64.sqrt(s.dim.to_f64())
+    for i in 0..n {
+        for h in 0..s.heads {
+            let p = (i*s.heads+h)*s.dim
+            let group = h/(s.heads/s.kv)
+            let peak = -1.0e30
+            for t in 0..past+i+1 {
+                let b = (t*s.kv+group)*s.dim
+                let dot = 0.0
+                for j in 0..s.dim { dot = dot + q[p+j]*k[b+j] }
+                scores[t] = dot*scale
+                if scores[t] > peak { peak = scores[t] }
+            }
+            let total = 0.0
+            for t in 0..past+i+1 {
+                let a = std.f64.exp(scores[t]-peak)
+                total = total+a
+                let b = (t*s.kv+group)*s.dim
+                for j in 0..s.dim { y[p+j] = y[p+j]+a*v[b+j] }
+            }
+            for j in 0..s.dim { y[p+j] = y[p+j]/total }
+        }
+    }
+    y
+}
+
+pub struct KV {
+    pub keys: Vec<f64> = [],
+    pub values: Vec<f64> = [],
+}
+
+pub struct Prefix {
+    pub tokens: u64,
+    pub layers: Vec<KV> = [],
+}
+
+pub struct BatchCache {
+    pub input_tokens: u64 = 0,
+    pub lengths: Vec<u64> = [],
+    pub output_tokens: u64 = 0,
+    pub generation: u64 = 0,
+    pub system: str = "",
+    pub ids: Vec<u64> = [],
+    pub layers: Vec<KV> = [],
+    pub scores: Vec<f64> = [],
+}
+
+priv fn prefill(m: Model, w: [u8], ids: [u64], past: u64, mut layers: Vec<KV>, warming: bool) -> Vec<f64> needs { std.tasks.Tasks } {
+    let s = m.shape
+    let x = Vec.with_capacity<f64>(ids.len()*s.width)
+    for id in ids {
+        for j in 0..s.width { x.push(bf16(w,m.embed+2*(id*s.width+j))) }
+    }
+    for index in 0..m.layers.len() {
+        let layer = m.layers[index]
+        let a = rms(w,layer.pre,x,s.width)
+        let k = rms(w,layer.kn,project(w,layer.k,a,s.width,s.kv*s.dim),s.dim)
+        let v = project(w,layer.v,a,s.width,s.kv*s.dim)
+        rotate(mut k,s.kv,s,past)
+        if index == layers.len() { layers.push(KV {}) }
+        let keep = past*s.kv*s.dim
+        layers[index].keys.truncate(keep)
+        layers[index].values.truncate(keep)
+        layers[index].keys.append_move(move k)
+        layers[index].values.append_move(move v)
+        let final_layer = index+1 == s.depth
+        if final_layer && warming { return [] }
+        let skip = if final_layer { ids.len()-1 } else { 0u64 }
+        let q = rms(w,layer.qn,project(w,layer.q,a[skip*s.width..a.len()],s.width,s.heads*s.dim),s.dim)
+        rotate(mut q,s.heads,s,past+skip)
+        let mix = project(w,layer.o,attend(s,q,layers[index].keys,layers[index].values),s.heads*s.dim,s.width)
+        if skip > 0 { x = x.slice(skip*s.width,x.len()) }
+        for i in 0..x.len() { x[i] = x[i]+mix[i] }
+        let b = rms(w,layer.post,x,s.width)
+        let g = project(w,layer.gate,b,s.width,s.hidden)
+        let up = project(w,layer.up,b,s.width,s.hidden)
+        for i in 0..g.len() { g[i] = up[i]*g[i]/(1.0+std.f64.exp(-g[i])) }
+        let down = project(w,layer.down,g,s.hidden,s.width)
+        for i in 0..x.len() { x[i] = x[i]+down[i] }
+    }
+    project_last(w,m.head,rms(w,m.norm,x,s.width),s.vocab)
+}
+
+pub fn warm(m: Model, w: [u8], en: bool) -> Prefix needs { std.tasks.Tasks } {
+    let ids = system_ids(m.tokenizer,system_prompt(en))
+    let prefix = Prefix { tokens: ids.len() }
+    let _ = prefill(m,w,ids,0,mut prefix.layers,true)
+    prefix
+}
+
+priv fn common(a: [u64], b: [u64]) -> u64 {
+    let i = 0u64
+    while i < a.len() && i < b.len() && a[i] == b[i] { i = i+1 }
+    i
+}
+
+priv fn resume(m: Model, w: [u8], prefix: Prefix, system: str, move ids: Vec<u64>, mut cache: BatchCache) needs { std.tasks.Tasks } {
+    if cache.system != system {
+        cache.system = system.clone()
+        cache.ids.clear()
+        cache.layers.clear()
+        for kv in prefix.layers {
+            let copy = KV {}
+            copy.keys.append_copy(kv.keys)
+            copy.values.append_copy(kv.values)
+            cache.layers.push(move copy)
+        }
+    }
+    let shared = common(ids,cache.ids)
+    if shared == ids.len() && shared == cache.ids.len() { return }
+    let skip = std.num.min(shared,ids.len()-1)
+    cache.scores = prefill(m,w,ids[skip..ids.len()],prefix.tokens+skip,mut cache.layers,false)
+    cache.ids = move ids
+}
+
+pub shareable service Predictor {
+    fn predict(prompts: [BuiltPrompt], mut cache: BatchCache) -> Vec<Vec<TokenLogprob>> fails { InvalidModel }
+}
+
+priv fn select_scores(model: Model, p: BuiltPrompt, scores: [f64]) -> Vec<TokenLogprob> fails { InvalidModel } {
+    let peak = scores[0]
+    for x in scores { if x > peak { peak = x } }
+    let sum = 0.0
+    for x in scores { sum = sum+std.f64.exp(x-peak) }
+    let z = peak+std.f64.ln(sum)
+    if !std.f64.is_finite(z) { fail InvalidModel { detail: "Non-finite model output" } }
+    let out: Vec<TokenLogprob> = []
+    for token in p.valid_tokens {
+        let id = token_id(model.tokenizer.vocab,token)?
+        out.push(TokenLogprob { token: token.clone(), logprob: scores[id]-z })
+    }
+    out
+}
+
+priv struct Packed {
+    ids: Vec<u64> = [],
+    layout: Vec<u64> = [],
+}
+
+priv fn pack_questions(seqs: Vec<Vec<u64>>, begin: u64, limit: u64, capacity: u64) -> Packed {
+    let count = 1u64
+    let shared = seqs[begin].len()-1
+    let total = seqs[begin].len()
+    while begin+count < limit && count < 8 {
+        let next = seqs[begin+count]
+        let prefix = std.num.min(shared,std.num.min(next.len()-1,common(seqs[begin],next)))
+        if total+next.len()-prefix*count > capacity { break }
+        shared = prefix
+        total = total+next.len()
+        count = count+1
+    }
+    let batch = Packed {}
+    if count > 1 {
+        batch.layout.push(shared)
+        for j in 0u64..shared { batch.ids.push(seqs[begin][j]) }
+        for i in begin..begin+count {
+            for j in shared..seqs[i].len() { batch.ids.push(seqs[i][j]) }
+            let end = batch.ids.len()
+            batch.layout.push(end)
+        }
+    }
+    batch
+}
+
+pub layer Local(move model: Model, move path: str, move es: Prefix, move en: Prefix, move gpu: Option<Gpu>): Predictor needs { GpuDriver, std.tasks.Tasks, std.sys.Fs } {
+    fn predict(prompts: [BuiltPrompt], mut cache: BatchCache) -> Vec<Vec<TokenLogprob>> fails { InvalidModel } {
+        let result: Vec<Vec<TokenLogprob>> = []
+        let seqs: Vec<Vec<u64>> = []
+        for p in prompts {
+            let ids = suffix_ids(model.tokenizer,p)
+            let past = if p.system_prompt == system_prompt(true) { en.tokens } else { es.tokens }
+            if past+ids.len() > 4096 { fail InvalidModel { detail: "Prompt exceeds 4096 tokens" } }
+            cache.lengths.push(past+ids.len())
+            cache.input_tokens = cache.input_tokens + past + ids.len()
+            cache.output_tokens = cache.output_tokens + 1
+            seqs.push(move ids)
+        }
+        let i = 0u64
+        while i < prompts.len() {
+            let p = prompts[i]
+            let english = p.system_prompt == system_prompt(true)
+            let prefix = if english { en } else { es }
+            if gpu is .Some(device) {
+                let limit = i+1
+                while device.branches != 0 && limit < prompts.len() && limit-i < 8 && prompts[limit].system_prompt == p.system_prompt {
+                    limit = limit+1
+                }
+                let batch = pack_questions(seqs,i,limit,4096-prefix.tokens)
+                if !batch.layout.is_empty() {
+                    cache.ids.clear()
+                    cache.generation = 0
+                    let flat = gpu_run(device,model,english,batch.ids,prefix.tokens,false,batch.layout,mut cache)?
+                    let vocab = model.shape.vocab
+                    for row in 0u64..batch.layout.len()-1 {
+                        result.push(select_scores(model,prompts[i],flat[row*vocab..(row+1)*vocab])?)
+                        i = i+1
+                    }
+                    continue
+                }
+                if cache.system != p.system_prompt {
+                    cache.ids.clear()
+                    cache.generation = 0
+                    cache.system = p.system_prompt.clone()
+                }
+                if cache.ids != seqs[i] {
+                    cache.scores = gpu_run(device,model,english,seqs[i],prefix.tokens,false,[],mut cache)?
+                    cache.ids = seqs[i].clone()
+                }
+            } else {
+                let mapping = try { std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))? } catch { e => { let _ = e; fail InvalidModel { detail: "Cannot map weights" } } }
+                defer close_map(move mapping)
+                if mapping.view_of().len() != model.size { fail InvalidModel { detail: "Model size changed" } }
+                resume(model,mapping.view_of(),prefix,p.system_prompt,seqs[i].clone(),mut cache)
+            }
+            result.push(select_scores(model,p,cache.scores)?)
+            i = i+1
+        }
+        result
+    }
+}
+
+test "packed branches reserve a final token and account for a shrinking prefix" {
+    let seqs: Vec<Vec<u64>> = [[1,2,3],[1,2,3],[1,4,5]]
+    let small = pack_questions(seqs,0,3,6)
+    assert small.ids == [1,2,3,3]
+    assert small.layout == [2,3,4]
+    let full = pack_questions(seqs,0,3,7)
+    assert full.ids == [1,2,3,2,3,4,5]
+    assert full.layout == [1,3,5,7]
+}
+
+test "BF16 projection preserves token order across parallel row chunks" {
+    let weights: Vec<u8> = []
+    for _i in 0u64..33u64 {
+        for byte in [128u8,63u8,0u8,192u8,0u8,63u8,128u8,63u8,0u8,64u8] { weights.push(byte) }
+    }
+    provide { std.tasks.PoolTasks } {
+        let v = project(weights,0,[1.0,2.0,4.0,1.0,3.0,2.0,1.0,0.0,1.0,1.0],5,33)
+        assert v.len() == 66
+        for i in 0u64..33u64 { assert v[i] == 6.0; assert v[i+33] == 3.0 }
+    }
+}
+
+test "grouped attention is causal and shares KV heads" {
+    let s = Shape { width: 4, heads: 2, kv: 1, dim: 2, hidden: 8, depth: 1, vocab: 10, theta: 10000.0, tied: true }
+    let y = attend(s,zeros(8),zeros(4),[2.0,4.0,6.0,8.0])
+    assert y == [2.0,4.0,2.0,4.0,4.0,6.0,4.0,6.0]
+}
+
+test "cached prefill matches full logits after branching and changing language" {
+    let weights: Vec<u8> = []
+    for i in 0u64..128u64 {
+        weights.push(((i*71)%256).to_u8())
+        weights.push(if i%3 == 0 { 190u8 } else { 62u8 })
+    }
+    let blocks: Vec<Block> = []
+    for i in 0u64..2u64 {
+        blocks.push(Block { pre: 8, post: 12, q: 4+i*8, k: 20, v: 40, o: 28, qn: 2, kn: 0, gate: 32, up: 96, down: 160 })
+    }
+    let m = Model {
+        shape: Shape { width: 4, heads: 2, kv: 1, dim: 2, hidden: 8, depth: 2, vocab: 10, theta: 10000.0, tied: true },
+        size: weights.len(), embed: 0, head: 0, norm: 64, layers: move blocks,
+        tokenizer: Tokenizer { vocab: Map.new(), merges: Map.new(), bytes: [] },
+    }
+    provide { std.tasks.PoolTasks } {
+        let batch = BatchCache {}
+        for lang in ["es","en"] {
+            let first = if lang == "es" { 1u64 } else { 2u64 }
+            let prefix = Prefix { tokens: 2 }
+            let _ = prefill(m,weights,[first,3],0,mut prefix.layers,true)
+            for last in [4u64,5u64,5u64] {
+                let fresh: Vec<KV> = []
+                let scores = prefill(m,weights,[first,3,7,8,last],0,mut fresh,false)
+                resume(m,weights,prefix,lang,[7,8,last],mut batch)
+                assert batch.layers[0].keys.len() == 10
+                for i in 0..scores.len() {
+                    assert std.f64.abs(scores[i]-batch.scores[i]) < 0.000001
+                }
+            }
+        }
+    }
+}
+
+test "parallel layout splits before capacity, language limit or ninth question" {
+    let seqs: Vec<Vec<u64>> = [[1,2],[3,4],[5,6],[7,8],[9,10],[11,12],[13,14],[15,16],[17,18]]
+    let one = pack_questions(seqs,0,9,3)
+    assert one.layout.is_empty()
+    let two = pack_questions(seqs,1,3,4096)
+    assert two.layout == [0,2,4]
+    assert two.ids == [3,4,5,6]
+    let eight = pack_questions(seqs,0,9,4096)
+    assert eight.layout.len() == 9
+    assert eight.ids.len() == 16
+}

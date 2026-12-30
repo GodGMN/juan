@@ -1,0 +1,53 @@
+{
+  "tag": "qwen4_35b_a3b_fp8_base_ood",
+  "model": "dedicated/ce56630d-a3fc-4a1d-95a7-1cbaf019c095",
+  "reasoning_effort": "none",
+  "wall_seconds": 180.02,
+  "decisions_per_sec": 4.51,
+  "completed": 811,
+  "http_errors": 0,
+  "content_empty_count": 0,
+  "overall": {
+    "n": 811,
+    "accuracy": 0.7867,
+    "format_rate": 0.9938,
+    "exact_1tok_rate": 0.6905
+  },
+  "latency_s": {
+    "p50": 0.2552,
+    "p95": 0.3539,
+    "mean": 0.2694
+  },
+  "by_task": {
+    "ag_news_4way": {
+      "n": 200,
+      "accuracy": 0.845,
+      "format_rate": 0.995,
+      "exact_1tok_rate": 0.0
+    },
+    "boolq_bin": {
+      "n": 200,
+      "accuracy": 0.91,
+      "format_rate": 1.0,
+      "exact_1tok_rate": 1.0
+    },
+    "es_enterprise_ood": {
+      "n": 61,
+      "accuracy": 0.8525,
+      "format_rate": 1.0,
+      "exact_1tok_rate": 0.2295
+    },
+    "strategyqa_bin": {
+      "n": 150,
+      "accuracy": 0.7133,
+      "format_rate": 0.9867,
+      "exact_1tok_rate": 0.9867
+    },
+    "xnli_es_3way": {
+      "n": 200,
+      "accuracy": 0.64,
+      "format_rate": 0.99,
+      "exact_1tok_rate": 0.99
+    }
+  }
+}

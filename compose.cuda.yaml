@@ -1,0 +1,9 @@
+services:
+  juan:
+    image: ${JUAN_CUDA_IMAGE:-juan:cuda}
+    build:
+      target: gpu
+    gpus: all
+    environment:
+      JUAN_BACKEND: ${JUAN_BACKEND:-cuda}
+      JUAN_GPU_WEIGHTS: ${JUAN_GPU_WEIGHTS:-${JUAN_CUDA_WEIGHTS:-int8}}

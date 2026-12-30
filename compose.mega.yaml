@@ -1,0 +1,24 @@
+services:
+  prepare:
+    environment:
+      JUAN_HORSE: mega
+  juan:
+    build:
+      target: mega
+      additional_contexts:
+        tintero: https://github.com/GodGMN/tintero.git#8ca1ad2b4b0f358f2c1824b2ab0926439740c2fc
+    gpus: all
+    environment:
+      JUAN_DIR: /models/mega
+      JUAN_MODEL: juan-qwen4-v5
+      JUAN_BACKEND: cuda
+      JUAN_QWEN4_GGUF: /models/mega/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf
+      JUAN_QWEN4_LORA: /models/mega/adapter.gguf
+      JUAN_QWEN4_JOINT: /models/mega/joint.bin
+      JUAN_QWEN4_CALIBRATION: /models/mega/calibration.json
+      TINTERO_QWEN4_PREFIX: "1"
+      TINTERO_QWEN4_PLE_HOST_MIB: "0"
+      TINTERO_QWEN4_PLE_ROW_CACHE: "1"
+      TINTERO_QWEN4_PREFILL_CHUNK: "640"
+      TINTERO_QWEN4_PREFILL_WINDOW: "640"
+      TINTERO_QWEN4_LAZY_AFTER_PREFILL: "1"

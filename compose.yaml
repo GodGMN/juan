@@ -1,0 +1,16 @@
+services:
+  juan:
+    image: ${JUAN_IMAGE:-juan:local}
+    build: .
+    ports:
+      - "127.0.0.1:${JUAN_PORT:-8080}:8080"
+    environment:
+      JUAN_CONTINUOUS_BATCHING: ${JUAN_CONTINUOUS_BATCHING:-1}
+      JUAN_HF_REPO: ${JUAN_HF_REPO:-}
+      JUAN_HF_REVISION: ${JUAN_HF_REVISION:-main}
+      JUAN_MODEL: ${JUAN_MODEL:-juan-4b-v4}
+      JUAN_CALIBRATION: ${JUAN_CALIBRATION-config/calibration_4b_v4.json}
+    volumes:
+      - ${JUAN_WEIGHTS:-juan-models}:/models
+volumes:
+  juan-models:

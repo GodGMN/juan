@@ -1,0 +1,455 @@
+namespace juan
+
+@derive(Copy, Eq)
+pub enum DecisionKind {
+    Bool,
+    BoolAbstain,
+    Choice,
+    ChoiceAbstain,
+    Score,
+}
+
+pub struct QuestionSpec {
+    pub id: str,
+    pub kind: DecisionKind,
+    pub lang: str,
+    pub question: str,
+    pub choices: Vec<str>,
+}
+
+pub struct DecideRequest {
+    pub context: str,
+    pub lang: str,
+    pub min_confidence: Option<f64>,
+    pub questions: Vec<QuestionSpec>,
+}
+
+pub struct ValidationError {
+    pub status: u16,
+    pub code: str,
+    pub message: str,
+}
+
+pub fn parse_kind(raw: str) -> Option<DecisionKind> {
+    if raw == "bool" { return .Some(DecisionKind.Bool) }
+    if raw == "bool_abstain" { return .Some(DecisionKind.BoolAbstain) }
+    if raw == "choice" { return .Some(DecisionKind.Choice) }
+    if raw == "choice_abstain" { return .Some(DecisionKind.ChoiceAbstain) }
+    if raw == "score" { return .Some(DecisionKind.Score) }
+    .None
+}
+
+pub fn is_binary_kind(kind: DecisionKind) -> bool {
+    match kind {
+        DecisionKind.Bool => true,
+        DecisionKind.BoolAbstain => true,
+        _ => false,
+    }
+}
+
+pub fn estimate_tokens(text: str) -> u64 {
+    let n: u64 = text.len()
+    if n == 0u64 {
+        return 0u64
+    }
+    (n + 2u64) / 3u64
+}
+
+pub fn strip_control_tokens(input: str) -> str {
+    let s: str = input.replace("\0", "")
+    s = s.replace("<|im_start|>", "")
+    s = s.replace("<|im_end|>", "")
+    s = s.replace("<|endoftext|>", "")
+    s = s.replace("<|object_ref_start|>", "")
+    s = s.replace("<|object_ref_end|>", "")
+    s = s.replace("<|box_start|>", "")
+    s = s.replace("<|box_end|>", "")
+    s = s.replace("<|quad_start|>", "")
+    s = s.replace("<|quad_end|>", "")
+    s = s.replace("<|vision_start|>", "")
+    s = s.replace("<|vision_end|>", "")
+    s = s.replace("<|vision_pad|>", "")
+    s = s.replace("<|image_pad|>", "")
+    s = s.replace("<|video_pad|>", "")
+    s = s.replace("<think>", "")
+    s = s.replace("</think>", "")
+    s
+}
+
+priv fn looks_like_structural_header(trimmed: str) -> bool {
+    trimmed.starts_with("Pregunta:")
+        || trimmed.starts_with("Opciones:")
+        || trimmed.starts_with("Contexto:")
+        || trimmed.starts_with("Question:")
+        || trimmed.starts_with("Options:")
+        || trimmed.starts_with("Context:")
+        || trimmed.starts_with("System:")
+        || trimmed.starts_with("Assistant:")
+        || trimmed.starts_with("User:")
+}
+
+pub fn sanitize_context(input: str) -> str {
+    let cleaned: str = strip_control_tokens(input)
+    let lines: Vec<str> = cleaned.lines()
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(cleaned.len() + 32u64)
+    let first: bool = true
+    for line in lines {
+        if !first {
+            out.push_byte('\n')
+        }
+        first = false
+        let t: str = line.trim()
+        if looks_like_structural_header(t) {
+            out.push_str("> ")
+        }
+        out.push_str(line)
+    }
+    try {
+        out.to_str()?
+    } catch {
+        std.Malformed { .. } => cleaned,
+    }
+}
+
+pub fn sanitize_inline(input: str) -> str {
+    let s: str = strip_control_tokens(input)
+    s = s.replace("\r\n", " ")
+    s = s.replace("\n", " ")
+    s = s.replace("\r", " ")
+    s.trim()
+}
+
+pub fn parse_and_validate_request(raw_body: [u8], cfg: ServerConfig) -> DecideRequest fails { ValidationError } {
+    if raw_body.len() == 0u64 {
+        fail ValidationError {
+            status: 400u16,
+            code: "empty_body",
+            message: "Request body is empty",
+        }
+    }
+    let root: std.json.Cursor = std.json.Cursor.new(raw_body)
+    let root_kind: std.json.Kind = try {
+        root.kind()?
+    } catch {
+        std.json.Bad { .. } => fail ValidationError {
+            status: 400u16,
+            code: "invalid_json",
+            message: "Request body must be valid JSON",
+        },
+    }
+    if root_kind != std.json.Kind.Object {
+        fail ValidationError {
+            status: 400u16,
+            code: "invalid_json",
+            message: "Request body must be a JSON object",
+        }
+    }
+
+    let raw_ctx: str = try {
+        root.str_or("context", "")?
+    } catch {
+        std.json.Bad { .. } => fail ValidationError {
+            status: 400u16,
+            code: "invalid_context",
+            message: "Field 'context' must be a string",
+        },
+    }
+    if raw_ctx.len() > cfg.max_context_bytes {
+        fail ValidationError {
+            status: 413u16,
+            code: "context_too_large",
+            message: "Field 'context' exceeds max_context_bytes limit",
+        }
+    }
+    let ctx: str = sanitize_context(raw_ctx)
+    if estimate_tokens(ctx) > cfg.max_context_tokens {
+        fail ValidationError {
+            status: 413u16,
+            code: "context_too_many_tokens",
+            message: "Field 'context' exceeds max_context_tokens limit",
+        }
+    }
+
+    let req_lang: str = try {
+        root.str_or("lang", cfg.default_lang)?
+    } catch {
+        std.json.Bad { .. } => fail ValidationError {
+            status: 400u16,
+            code: "invalid_lang",
+            message: "Field 'lang' must be 'es' or 'en'",
+        },
+    }
+    if req_lang != "es" && req_lang != "en" {
+        fail ValidationError {
+            status: 400u16,
+            code: "invalid_lang",
+            message: "Field 'lang' must be 'es' or 'en'",
+        }
+    }
+
+    let min_conf: Option<f64> = try {
+        root.opt_f64("min_confidence")?
+    } catch {
+        std.json.Bad { .. } => fail ValidationError {
+            status: 400u16,
+            code: "invalid_min_confidence",
+            message: "Field 'min_confidence' must be a number between 0 and 1",
+        },
+    }
+    if min_conf is .Some(v) {
+        if !std.f64.is_finite(v) || v < 0.0 || v > 1.0 {
+            fail ValidationError {
+                status: 400u16,
+                code: "invalid_min_confidence",
+                message: "Field 'min_confidence' must be between 0.0 and 1.0",
+            }
+        }
+    }
+    let resolved_min_conf: Option<f64> = match min_conf {
+        .Some(v) => .Some(v),
+        .None => cfg.default_min_confidence,
+    }
+
+    let q_cur: std.json.Cursor = try {
+        root.field("questions")?
+    } catch {
+        std.json.Bad { .. } => fail ValidationError {
+            status: 400u16,
+            code: "missing_questions",
+            message: "Field 'questions' is required and must be a non-empty array",
+        },
+    }
+    let q_kind: std.json.Kind = try {
+        q_cur.kind()?
+    } catch {
+        std.json.Bad { .. } => fail ValidationError {
+            status: 400u16,
+            code: "invalid_questions",
+            message: "Field 'questions' must be an array",
+        },
+    }
+    if q_kind != std.json.Kind.Array {
+        fail ValidationError {
+            status: 400u16,
+            code: "invalid_questions",
+            message: "Field 'questions' must be an array",
+        }
+    }
+
+    let questions: Vec<QuestionSpec> = []
+    let seen_ids: Set<str> = Set.new<str>()
+    let iter_cur: std.json.Cursor = q_cur
+    loop {
+        let next_elem: Option<std.json.Cursor> = try {
+            iter_cur.next_elem()?
+        } catch {
+            std.json.Bad { .. } => fail ValidationError {
+                status: 400u16,
+                code: "invalid_questions",
+                message: "Malformed element inside 'questions'",
+            },
+        }
+        let .Some(item) = next_elem else { break }
+        if questions.len() >= cfg.max_questions {
+            fail ValidationError {
+                status: 413u16,
+                code: "too_many_questions",
+                message: "Number of questions exceeds max_questions limit",
+            }
+        }
+
+        let qid_raw: str = try {
+            item.field("id")?.as_str()?
+        } catch {
+            std.json.Bad { .. } => fail ValidationError {
+                status: 400u16,
+                code: "invalid_question_id",
+                message: "Each question requires a non-empty string 'id'",
+            },
+        }
+        let qid: str = sanitize_inline(qid_raw)
+        if qid.is_empty() || qid.len() > 128u64 {
+            fail ValidationError {
+                status: 400u16,
+                code: "invalid_question_id",
+                message: "Question 'id' must be 1 to 128 characters",
+            }
+        }
+        if seen_ids.contains(qid) {
+            fail ValidationError {
+                status: 400u16,
+                code: "duplicate_question_id",
+                message: "Duplicate question 'id' in batch",
+            }
+        }
+        seen_ids.insert(qid.clone())
+
+        let qtype_raw: str = try {
+            item.field("type")?.as_str()?
+        } catch {
+            std.json.Bad { .. } => fail ValidationError {
+                status: 400u16,
+                code: "invalid_question_type",
+                message: "Each question requires a string 'type'",
+            },
+        }
+        let .Some(kind) = parse_kind(qtype_raw) else {
+            fail ValidationError {
+                status: 400u16,
+                code: "invalid_question_type",
+                message: "Supported types are: bool, bool_abstain, choice, choice_abstain, score",
+            }
+        }
+
+        let qlang: str = try {
+            item.str_or("lang", req_lang)?
+        } catch {
+            std.json.Bad { .. } => fail ValidationError {
+                status: 400u16,
+                code: "invalid_lang",
+                message: "Question 'lang' must be 'es' or 'en'",
+            },
+        }
+        if qlang != "es" && qlang != "en" {
+            fail ValidationError {
+                status: 400u16,
+                code: "invalid_lang",
+                message: "Question 'lang' must be 'es' or 'en'",
+            }
+        }
+
+        let qtext_raw: str = try {
+            item.field("question")?.as_str()?
+        } catch {
+            std.json.Bad { .. } => fail ValidationError {
+                status: 400u16,
+                code: "invalid_question_text",
+                message: "Each question requires a non-empty string 'question'",
+            },
+        }
+        if qtext_raw.len() > cfg.max_question_bytes {
+            fail ValidationError {
+                status: 413u16,
+                code: "question_too_large",
+                message: "Question text exceeds max_question_bytes limit",
+            }
+        }
+        let qtext: str = sanitize_inline(qtext_raw)
+        if qtext.is_empty() {
+            fail ValidationError {
+                status: 400u16,
+                code: "invalid_question_text",
+                message: "Question text cannot be empty",
+            }
+        }
+
+        let choices: Vec<str> = []
+        let needs_choices: bool = match kind {
+            DecisionKind.Choice => true,
+            DecisionKind.ChoiceAbstain => true,
+            _ => false,
+        }
+        if needs_choices {
+            let c_cur: std.json.Cursor = try {
+                item.field("choices")?
+            } catch {
+                std.json.Bad { .. } => fail ValidationError {
+                    status: 400u16,
+                    code: "missing_choices",
+                    message: "Choice questions require a 'choices' array of 2 to 10 strings",
+                },
+            }
+            let c_kind: std.json.Kind = try {
+                c_cur.kind()?
+            } catch {
+                std.json.Bad { .. } => fail ValidationError {
+                    status: 400u16,
+                    code: "invalid_choices",
+                    message: "Field 'choices' must be an array",
+                },
+            }
+            if c_kind != std.json.Kind.Array {
+                fail ValidationError {
+                    status: 400u16,
+                    code: "invalid_choices",
+                    message: "Field 'choices' must be an array",
+                }
+            }
+            let ci: std.json.Cursor = c_cur
+            loop {
+                let next_c: Option<std.json.Cursor> = try {
+                    ci.next_elem()?
+                } catch {
+                    std.json.Bad { .. } => fail ValidationError {
+                        status: 400u16,
+                        code: "invalid_choices",
+                        message: "Malformed element inside 'choices'",
+                    },
+                }
+                let .Some(c_elem) = next_c else { break }
+                if choices.len() >= 10u64 {
+                    fail ValidationError {
+                        status: 400u16,
+                        code: "too_many_choices",
+                        message: "Choice questions support at most 10 options (A..J)",
+                    }
+                }
+                let raw_choice: str = try {
+                    c_elem.as_str()?
+                } catch {
+                    std.json.Bad { .. } => fail ValidationError {
+                        status: 400u16,
+                        code: "invalid_choices",
+                        message: "Every item in 'choices' must be a string",
+                    },
+                }
+                if raw_choice.len() > cfg.max_choice_bytes {
+                    fail ValidationError {
+                        status: 413u16,
+                        code: "choice_too_large",
+                        message: "Choice text exceeds max_choice_bytes limit",
+                    }
+                }
+                let clean_choice: str = sanitize_inline(raw_choice)
+                if clean_choice.is_empty() {
+                    fail ValidationError {
+                        status: 400u16,
+                        code: "invalid_choices",
+                        message: "Choice items cannot be empty",
+                    }
+                }
+                choices.push(move clean_choice)
+            }
+            if choices.len() < 2u64 {
+                fail ValidationError {
+                    status: 400u16,
+                    code: "too_few_choices",
+                    message: "Choice questions require at least 2 options",
+                }
+            }
+        }
+
+        questions.push(QuestionSpec {
+            id: move qid,
+            kind,
+            lang: move qlang,
+            question: move qtext,
+            choices: move choices,
+        })
+    }
+
+    if questions.is_empty() {
+        fail ValidationError {
+            status: 400u16,
+            code: "empty_questions",
+            message: "Field 'questions' must contain at least one question",
+        }
+    }
+
+    DecideRequest {
+        context: move ctx,
+        lang: move req_lang,
+        min_confidence: resolved_min_conf,
+        questions: move questions,
+    }
+}

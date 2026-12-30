@@ -1,0 +1,168 @@
+namespace juan
+
+pub struct BuiltPrompt {
+    pub system_prompt: str,
+    pub user_prompt: str,
+    pub context_bytes: u64 = 0,
+    pub valid_tokens: Vec<str>,
+}
+
+pub fn choice_letter(idx: u64) -> str {
+    match idx {
+        0u64 => "A",
+        1u64 => "B",
+        2u64 => "C",
+        3u64 => "D",
+        4u64 => "E",
+        5u64 => "F",
+        6u64 => "G",
+        7u64 => "H",
+        8u64 => "I",
+        9u64 => "J",
+        _ => "?",
+    }
+}
+
+pub fn choice_index(token: str) -> Option<u64> {
+    if token == "A" { return .Some(0u64) }
+    if token == "B" { return .Some(1u64) }
+    if token == "C" { return .Some(2u64) }
+    if token == "D" { return .Some(3u64) }
+    if token == "E" { return .Some(4u64) }
+    if token == "F" { return .Some(5u64) }
+    if token == "G" { return .Some(6u64) }
+    if token == "H" { return .Some(7u64) }
+    if token == "I" { return .Some(8u64) }
+    if token == "J" { return .Some(9u64) }
+    .None
+}
+
+pub fn system_prompt(is_en: bool) -> str {
+    if is_en {
+        "You are a decision engine. Reply with exactly one token from the allowed options."
+    } else {
+        "Eres un motor de decisiones. Responde exactamente un único token de las opciones permitidas."
+    }
+}
+
+pub fn build_prompt(q: QuestionSpec, context: str) -> BuiltPrompt {
+    let is_en = q.lang == "en"
+    let sys = system_prompt(is_en)
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(context.len() + q.question.len() + 256u64)
+    let valid: Vec<str> = []
+
+    if !context.is_empty() {
+        if is_en {
+            out.push_str("Context: ")
+        } else {
+            out.push_str("Contexto: ")
+        }
+        out.push_str(context)
+        out.push_str("\n\n")
+    }
+
+    let context_bytes = out.len()
+    if is_en {
+        out.push_str("Question: ")
+    } else {
+        out.push_str("Pregunta: ")
+    }
+    out.push_str(q.question)
+    out.push_byte('\n')
+
+    match q.kind {
+        DecisionKind.Bool => {
+            if is_en {
+                out.push_str("Options: YES, NO")
+                valid.push("YES")
+                valid.push("NO")
+            } else {
+                out.push_str("Opciones: SI, NO")
+                valid.push("SI")
+                valid.push("NO")
+            }
+        },
+        DecisionKind.BoolAbstain => {
+            if is_en {
+                out.push_str("Options: YES, NO, ? (use ? if information is missing, ambiguous, or none applies)")
+                valid.push("YES")
+                valid.push("NO")
+                valid.push("?")
+            } else {
+                out.push_str("Opciones: SI, NO, ? (usa ? si falta información, es ambiguo o no aplica)")
+                valid.push("SI")
+                valid.push("NO")
+                valid.push("?")
+            }
+        },
+        DecisionKind.Choice => {
+            if is_en {
+                out.push_str("Options:\n")
+            } else {
+                out.push_str("Opciones:\n")
+            }
+            for i in 0..q.choices.len() {
+                let letter: str = choice_letter(i)
+                if i > 0u64 {
+                    out.push_byte('\n')
+                }
+                out.push_str(letter)
+                out.push_str(") ")
+                out.push_str(q.choices[i])
+                valid.push(move letter)
+            }
+        },
+        DecisionKind.ChoiceAbstain => {
+            if is_en {
+                out.push_str("Options:\n")
+            } else {
+                out.push_str("Opciones:\n")
+            }
+            for i in 0..q.choices.len() {
+                let letter: str = choice_letter(i)
+                if i > 0u64 {
+                    out.push_byte('\n')
+                }
+                out.push_str(letter)
+                out.push_str(") ")
+                out.push_str(q.choices[i])
+                valid.push(move letter)
+            }
+            if is_en {
+                out.push_str("\n?) None of the above or insufficient information")
+            } else {
+                out.push_str("\n?) Ninguna de las anteriores o falta información")
+            }
+            valid.push("?")
+        },
+        DecisionKind.Score => {
+            if is_en {
+                out.push_str("Options: 1, 2, 3, 4, 5 (1 = very negative, 5 = very positive)")
+            } else {
+                out.push_str("Opciones: 1, 2, 3, 4, 5 (1 = muy negativo, 5 = muy positivo)")
+            }
+            valid.push("1")
+            valid.push("2")
+            valid.push("3")
+            valid.push("4")
+            valid.push("5")
+        },
+    }
+
+    let user_prompt: str = std.text.from_utf8_lossy(out.view_of())
+    BuiltPrompt {
+        system_prompt: move sys,
+        user_prompt: move user_prompt,
+        context_bytes,
+        valid_tokens: move valid,
+    }
+}
+
+test "context boundary includes the separator and counts UTF-8 bytes" {
+    let q = QuestionSpec { id: "p", question: "¿Funciona?", lang: "es", kind: .Bool, choices: [] }
+    let p = build_prompt(q,"París")
+    let bytes = std.bytes.of_str(p.user_prompt)
+    assert std.text.from_utf8_lossy(bytes[0..p.context_bytes]) == "Contexto: París\n\n"
+    assert build_prompt(q,"").context_bytes == 0
+}

@@ -1,0 +1,202 @@
+--- a/src/qwen4/gpu_engine.cu
++++ b/src/qwen4/gpu_engine.cu
+@@ -26838,7 +26838,9 @@
+     }
+ 
+     Vec run_chunk(const int* tokens, int M, bool need_logits, CandidateRows* compact = nullptr, bool skip_mtp = false,
+-                  PleReadAhead* ahead = nullptr, bool greedy = false) {
++                  PleReadAhead* ahead = nullptr, bool greedy = false,
++                  const std::vector<int>* ends = nullptr, PrefixPoint point = PrefixPoint::PromptEnd,
++                  float* joint_hidden = nullptr) {
+         if (M <= 0) return {};
+         if (pos + M > max_ctx) throw std::runtime_error("Qwen4 GPU: sequence exceeds allocated context length");
+         for (int m = 0; m < M; ++m) {
+@@ -26885,26 +26887,73 @@
+             stage_start = std::chrono::steady_clock::now();
+             profiled_tokens[reading_prompt] += M;
+         }
++        size_t saved_offset = d_ple_prev.bytes;
+         const long misses_before = cache.misses;
+         for (int i = 0; i < n_layers; ++i) {
+             GpuLayer& L = layers[i];
+-            if (L.has_ple) {
++            if (ends && !joint_hidden) {
++                // All branches start at the same KV position. Restore only this layer's
++                // mutable state before overwriting the private tail of the preceding row.
+                 flush_combine(M);
+-                run_ple(L, M, ahead);
+-                tick(kPle);
+-            }
++                auto& saved = prefix_states[static_cast<int>(point)].data;
++                struct View {
++                    GpuBuf& buf;
++                    void* base;
++                    View(GpuBuf& b, size_t offset) : buf(b), base(b.ptr) {
++                        b.ptr = b.as<uint8_t>() + offset;
++                    }
++                    ~View() { buf.ptr = base; }
++                };
++                int begin = 0;
++                for (int stop : *ends) {
++                    const int count = stop - begin;
++                    qsa_prompt_end = start_pos + count;
++                    View residual(d_residual, size_t(begin) * streams * width * sizeof(float));
++                    View token_view(d_tokens, size_t(begin) * sizeof(int));
++                    if (begin) {
++                        size_t off = saved_offset;
++                        for (auto* buf : L.prefix_buffers()) {
++                            if (!buf->bytes) continue;
++                            check_cuda(cudaMemcpyAsync(buf->ptr, saved.as<uint8_t>() + off, buf->bytes,
++                                cudaMemcpyDeviceToDevice, stream), "restore Juan layer");
++                            off += buf->bytes;
++                        }
++                        if (L.has_ple) check_cuda(cudaMemcpyAsync(d_ple_prev.ptr, saved.ptr,
++                            d_ple_prev.bytes, cudaMemcpyDeviceToDevice, stream), "restore Juan PLE");
++                    }
++                    if (L.has_ple) run_ple(L, count);
++                    tick(kPle);
++                    run_mixer_read(L.attn_mixer, count);
++                    tick(kMixer);
++                    if (L.is_recurrent) run_recurrent(L, count, start_pos);
++                    else run_attention(L, count, start_pos, false);
++                    tick(L.is_recurrent ? kRecurrent : kAttention);
++                    run_combine(L.id, count);
++                    flush_combine(count);
++                    tick(kCombine);
++                    begin = stop;
++                }
++                for (auto* buf : L.prefix_buffers()) saved_offset += buf->bytes;
++            } else {
++                if (L.has_ple) {
++                    flush_combine(M);
++                    run_ple(L, M, ahead);
++                    tick(kPle);
++                }
+ 
+-            run_mixer_read(L.attn_mixer, M);
+-            tick(kMixer);
+-            if (has_dflash && L.dflash_tap_idx >= 0) {
+-                dflash2_k::capture_tap_kernel<<<dim3((width + 255) / 256, M), 256, 0, stream>>>(
+-                    d_hidden.as<float>(), d_df_taps.as<float>(), M, width, df_n_taps, L.dflash_tap_idx);
+-            }
+-            if (L.is_recurrent) { run_recurrent(L, M, start_pos); tick(kRecurrent); }
+-            else { run_attention(L, M, start_pos, false); tick(kAttention); }
+-            run_combine(L.id, M);
+-            tick(kCombine);
++                run_mixer_read(L.attn_mixer, M);
++                tick(kMixer);
++                if (has_dflash && L.dflash_tap_idx >= 0) {
++                    dflash2_k::capture_tap_kernel<<<dim3((width + 255) / 256, M), 256, 0, stream>>>(
++                        d_hidden.as<float>(), d_df_taps.as<float>(), M, width, df_n_taps, L.dflash_tap_idx);
++                }
++                if (L.is_recurrent) { run_recurrent(L, M, start_pos); tick(kRecurrent); }
++                else { run_attention(L, M, start_pos, false); tick(kAttention); }
++                run_combine(L.id, M);
++                tick(kCombine);
+ 
++            }
++            // One routing pass and staging plan for every expert in the packed rows.
+             run_mixer_read(L.ffn_mixer, M);
+             tick(kMixer);
+             run_moe(L, M);
+@@ -26927,12 +26976,24 @@
+         // Logits of the last token, or of every token while verifying a draft.
+         Vec out_logits;
+         if (need_logits) {
+-            const int rows = verifying ? M : 1;
+-            if (M > rows) {
++            const int rows = ends ? int(ends->size()) : (verifying ? M : 1);
++            if (ends) {
++                for (int r = 0; r < rows; ++r) {
++                    const int last = (*ends)[r] - 1;
++                    if (last != r) check_cuda(cudaMemcpyAsync(d_residual.as<float>() + size_t(r) * ch,
++                        d_residual.as<float>() + size_t(last) * ch, size_t(ch) * sizeof(float),
++                        cudaMemcpyDeviceToDevice, stream), "select Juan decision");
++                }
++            } else if (M > rows) {
+                 check_cuda(cudaMemcpyAsync(d_residual.ptr, d_residual.as<float>() + size_t(M - 1) * ch,
+                                            size_t(ch) * sizeof(float), cudaMemcpyDeviceToDevice, stream), "select last residual");
+             }
+             run_mixer_read(head_mixer, rows);
++            if (joint_hidden) {
++                // read_logits synchronizes the same stream before the host consumes these states.
++                check_cuda(cudaMemcpyAsync(joint_hidden, d_hidden.ptr, size_t(rows) * width * sizeof(float),
++                                           cudaMemcpyDeviceToHost, stream), "read Juan decision states");
++            }
+             if (rows <= kMaxVerifyTokens && can_use_bitplane_greedy(compact, greedy)) {
+                 run_head_bitplane_greedy(d_hidden.as<float>(), rows, compact);
+             } else if (rows == 1 && compact && decode_proxy.ready() && output_w.on_gpu) {
+@@ -28658,6 +28719,52 @@
+     if (!following && impl_->ple_stats) impl_->report_ple_stats();
+     return out;
+ }
++Vec GpuModel::juan_batch(const std::vector<int>& tokens, const std::vector<int>& ends,
++                         PrefixPoint point, Vec* joint_hidden) {
++    const int count = int(tokens.size());
++    if (impl_->has_mtp || impl_->has_dflash || ends.empty() || ends.size() > 8 ||
++        (!joint_hidden && (ends.size() < 2 || count <= kMaxVerifyTokens || count > impl_->prefill_chunk)) ||
++        ends.back() != count || count > impl_->max_ctx - impl_->pos)
++        throw std::invalid_argument("invalid Juan batch");
++    int last = 0;
++    for (int stop : ends) {
++        if (stop <= last) throw std::invalid_argument("invalid Juan offset");
++        last = stop;
++    }
++    struct PromptScope {
++        Impl& state;
++        bool previous_final;
++        ~PromptScope() {
++            state.reading_prompt = false;
++            state.cache.is_final_prefill_chunk = previous_final;
++        }
++    } scope{*impl_, impl_->cache.is_final_prefill_chunk};
++    impl_->reading_prompt = true;
++    impl_->cache.is_final_prefill_chunk = true;
++    impl_->cache.prompt_prefill_tokens += count;
++    if (!joint_hidden)
++        return impl_->run_chunk(tokens.data(), count, true, nullptr, true, nullptr, false, &ends, point);
++
++    // One causal sequence. Carry KV, recurrent and PLE state through chunk boundaries.
++    impl_->qsa_prompt_end = impl_->pos + count;
++    joint_hidden->resize(ends.size() * impl_->width);
++    Vec logits;
++    size_t next = 0;
++    for (int off = 0; off < count; off += impl_->prefill_chunk) {
++        const int n = std::min(impl_->prefill_chunk, count - off);
++        impl_->cache.is_final_prefill_chunk = off + n == count;
++        const size_t first = next;
++        std::vector<int> local;
++        while (next < ends.size() && ends[next] <= off + n)
++            local.push_back(ends[next++] - off);
++        auto part = impl_->run_chunk(tokens.data() + off, n, !local.empty(), nullptr, true, nullptr, false,
++                                     local.empty() ? nullptr : &local, point,
++                                     joint_hidden->data() + first * impl_->width);
++        if (logits.empty()) logits = std::move(part);
++        else logits.insert(logits.end(), part.begin(), part.end());
++    }
++    return logits;
++}
+ Vec GpuModel::prefill(const std::vector<int>& tokens, bool logits) { return impl_->prefill(tokens, logits); }
+ bool GpuModel::has_draft() const { return impl_->has_mtp || impl_->has_dflash; }
+ bool GpuModel::has_dflash() const { return impl_->has_dflash; }
+--- a/src/qwen4/gpu_engine.hpp
++++ b/src/qwen4/gpu_engine.hpp
+@@ -149,6 +149,8 @@
+     // and advisory PLE reads. PLE looks ahead by at most two windows.
+     Vec prefill_chunk(const int* tokens, int count, bool logits = true, int checkpoint_at = -1,
+                       CandidateRows* top20 = nullptr, int system_at = -1, int following = 0);
++    Vec juan_batch(const std::vector<int>& tokens, const std::vector<int>& ends, PrefixPoint point,
++                   Vec* joint_hidden = nullptr);
+     Vec prefill(const std::vector<int>& tokens, bool logits = true);
+ 
+     // Drafting with the MTP head or DFlash2 drafter, when the weights include one.
+--- a/src/qwen4/lora.hpp
++++ b/src/qwen4/lora.hpp
+@@ -90,6 +90,7 @@
+         return 0;
+     const auto tensor = name.substr(dot + 1);
+     for (const auto* target : {"attn_q.weight", "attn_k.weight", "attn_v.weight", "attn_output.weight",
++                               "attn_qkv_gate.weight", "ssm_beta_alpha.weight",
+                                "ssm_out.weight", "ffn_gate_shexp.weight", "ffn_up_shexp.weight", "ffn_down_shexp.weight"}) {
+         if (tensor == target) return 2;
+     }

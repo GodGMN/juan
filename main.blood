@@ -1,0 +1,176 @@
+namespace juan
+
+priv fn cache_path(root: str, repo: str, revision: str) -> str fails { InvalidModel } {
+    if repo.is_empty() { return root.clone() }
+    let parts = repo.split("/")
+    if parts.len() != 2 || revision.contains("/") {
+        fail InvalidModel { detail: "Expected JUAN_HF_REPO=owner/repo and a branch, tag or commit" }
+    }
+    for part in [parts[0].clone(),parts[1].clone(),revision.clone()] {
+        if part.is_empty() || part == "." || part == ".." {
+            fail InvalidModel { detail: "Invalid repository or revision" }
+        }
+        for c in part.chars() {
+            if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 46 || c == 95) {
+                fail InvalidModel { detail: "Invalid repository or revision" }
+            }
+        }
+    }
+    "$root/$repo/$revision"
+}
+
+priv fn prepare(root: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, InvalidModel } {
+    let repo = std.sys.Env.var("JUAN_HF_REPO") ?? ""
+    let revision = std.sys.Env.var("JUAN_HF_REVISION") ?? "main"
+    let dir = cache_path(root,repo,revision)?
+    if !repo.is_empty() { std.sys.Fs.make_dir_all(dir)? }
+    for file in ["config.json","tokenizer.json","model.safetensors"] {
+        let path = "$dir/$file"
+        if std.sys.Fs.exists(path)? { continue }
+        if repo.is_empty() { fail InvalidModel { detail: "Missing $path. Mount merged weights or set JUAN_HF_REPO=owner/repo." } }
+        std.sys.Stdio.eprintln("juan: downloading $repo@$revision/$file")
+        let cmd = std.sys.command("curl")
+        for a in ["-q","--fail","--location","--silent","--show-error","--retry","3","--proto","=https","--globoff","--output","$path.part","https://huggingface.co/$repo/resolve/$revision/$file"] {
+            std.sys.arg(mut cmd,a)
+        }
+        let _ = std.sys.Process.run(cmd)?
+        std.sys.Fs.rename("$path.part",path)?
+    }
+    dir
+}
+
+pub fn main() {
+    provide { std.Unsafe } {
+        provide { GpuDriver } {
+            provide { std.sys.Host } {
+                try {
+                    let cfg = load_config_from_env()?
+                    let root = std.sys.Env.var("JUAN_DIR") ?? "models"
+                    let head_path = std.sys.Env.var("JUAN_QWEN4_JOINT") ?? ""
+                    cfg.joint_head = !head_path.is_empty()
+                    if std.sys.Env.var("JUAN_QWEN4_GGUF") is .Some(file) && !file.is_empty() {
+                        let tok = read_tokenizer(std.sys.Fs.read("$root/tokenizer.json")?,248320)?
+                        let backend = std.sys.Env.var("JUAN_BACKEND") ?? "auto"
+                        if backend != "auto" && backend != "hip" && backend != "cuda" {
+                            fail InvalidModel { detail: "Qwen4 requires cuda or hip" }
+                        }
+                        let lib = if backend == "hip" { 0u64 } else { GpuDriver.open(c"libjuan_qwen4_cuda.so",2) }
+                        cfg.backend = "cuda"
+                        if lib == 0 && backend != "cuda" {
+                            lib = GpuDriver.open(c"libjuan_qwen4_hip.so",2)
+                            cfg.backend = "hip"
+                        }
+                        if lib == 0 { fail InvalidModel { detail: "Missing Qwen4 GPU library" } }
+                        let adapter = std.sys.Env.var("JUAN_QWEN4_LORA") ?? ""
+                        let v5 = !adapter.is_empty()
+                        let joint = 0u64
+                        if cfg.joint_head {
+                            if !v5 { fail InvalidModel { detail: "JUAN_QWEN4_JOINT requires JUAN_QWEN4_LORA" } }
+                            joint = GpuDriver.symbol(lib,c"juan_qwen4_joint")
+                            if joint == 0 { fail InvalidModel { detail: "Missing Qwen4 joint head support" } }
+                        }
+                        let fp = if v5 { GpuDriver.symbol(lib,c"juan_qwen4_v5") } else { GpuDriver.symbol(lib,c"juan_qwen4") }
+                        if fp == 0 { fail InvalidModel { detail: "Missing Qwen4 prefill" } }
+                        let group = if joint == 0 && env_u64("JUAN_QWEN4_SHARE",0) != 0 { GpuDriver.symbol(lib,c"juan_qwen4_group") } else { 0u64 }
+                        let batch = if joint == 0 && env_u64("JUAN_MOE_BATCH",1) != 0 { GpuDriver.symbol(lib,c"juan_qwen4_batch") } else { 0u64 }
+                        let lengths: Vec<u64> = []
+                        for lang in 0u64..2u64 {
+                            let ids = q4_prefix(tok,lang==1,v5)?
+                            let empty: Vec<f64> = []
+                            if GpuDriver.qwen4(fp,ids,lang,[],mut empty) != 0 { fail InvalidModel { detail: "Qwen4 warmup failed" } }
+                            lengths.push(ids.len())
+                        }
+                        cfg.model = if v5 { "juan-qwen4-v5" } else { "qwen4-35b-a3b" }
+                        cfg.calibration = if v5 { q4_v5_calibration() } else { CalibrationConfig {} }
+                        if std.sys.Env.var("JUAN_QWEN4_CALIBRATION") is .Some(profile) && !profile.is_empty() {
+                            if !v5 || !cfg.joint_head { fail InvalidModel { detail: "Joint calibration requires the v5 adapter and head" } }
+                            cfg.calibration = load_calibration_file(profile)?
+                            if cfg.calibration.model != cfg.model { fail InvalidModel { detail: "Wrong calibration model" } }
+                        }
+                        let opts = http.ServeOptions { addr: if cfg.bind_all { http.ANY_ADDR } else { http.LOOPBACK } }
+                        provide { std.tasks.PoolTasks } {
+                            // Joint attention may only mix questions from a single request.
+                            cfg.continuous_batching = batch != 0 && env_u64("JUAN_CONTINUOUS_BATCHING",1) != 0 && std.tasks.Tasks.carrier_limit() >= 4
+                            provide { Qwen4(move tok,fp,group,batch,joint,move lengths), JuanApp(cfg.clone()) } {
+                                if cfg.continuous_batching {
+                                    serve_queued(cfg.port,opts,cfg)?
+                                } else {
+                                    http.serve_with(cfg.port,opts,|_ms: u64| -> http.TickAction { http.TickAction.Continue })?
+                                }
+                            }
+                        }
+                        return
+                    }
+                    if cfg.joint_head { fail InvalidModel { detail: "JUAN_QWEN4_JOINT requires JUAN_QWEN4_GGUF" } }
+                    let dir = prepare(root)?
+                    let shape = read_shape(std.sys.Fs.read("$dir/config.json")?)?
+                    let tok = read_tokenizer(std.sys.Fs.read("$dir/tokenizer.json")?,shape.vocab)?
+                    for token in ["SI","YES","NO","?","A","B","C","D","E","F","G","H","I","J","1","2","3","4","5"] {
+                        let _ = token_id(tok.vocab,token)?
+                    }
+                    let path = "$dir/model.safetensors"
+                    let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))?
+                    defer close_map(move map)
+                    let model = read_model(move shape,map.view_of(),move tok)?
+                    let port = cfg.port
+                    let opts = http.ServeOptions { addr: if cfg.bind_all { http.ANY_ADDR } else { http.LOOPBACK } }
+                    provide { std.tasks.PoolTasks } {
+                        let backend = std.sys.Env.var("JUAN_BACKEND") ?? "auto"
+                        if backend != "auto" && backend != "cpu" && backend != "cuda" && backend != "hip" { fail InvalidModel { detail: "Expected auto, cpu, cuda or hip" } }
+                        if gpu_size(model.shape) == 14 {
+                            if cfg.model == "juan-4b-v4" || cfg.model == "juan" { cfg.model = "juan-14b-v4" }
+                            if cfg.calibration.tag == "qwen3_4b_lora_v4" { cfg.calibration = CalibrationConfig {} }
+                        }
+                        let hip = backend == "hip"
+                        let gpu: Option<Gpu> = if backend == "cpu" { .None } else { load_gpu(model,map.view_of(),hip) }
+                        if backend == "auto" && gpu is .None {
+                            hip = true
+                            gpu = load_gpu(model,map.view_of(),true)
+                        }
+                        let es = Prefix { tokens: 0 }
+                        let en = Prefix { tokens: 0 }
+                        if gpu is .Some(device) {
+                            for english in [false,true] {
+                                let ids = system_ids(model.tokenizer,system_prompt(english))
+                                let cache = BatchCache {}
+                                let _ = gpu_run(device,model,english,ids,0,true,[],mut cache)?
+                                if english { en.tokens = ids.len() } else { es.tokens = ids.len() }
+                            }
+                            cfg.backend = if hip { "hip" } else { "cuda" }
+                            cfg.continuous_batching = device.branches != 0 && env_u64("JUAN_CONTINUOUS_BATCHING",1) != 0 && std.tasks.Tasks.carrier_limit() >= 4
+                            std.sys.Stdio.eprintln("juan: ${cfg.backend} ready")
+                        } else {
+                            if backend == "cuda" || backend == "hip" { fail InvalidModel { detail: "$backend unavailable or incompatible Juan 4B/14B weights" } }
+                            es = warm(model,map.view_of(),false)
+                            en = warm(model,map.view_of(),true)
+                            std.sys.Stdio.eprintln("juan: CPU ready")
+                        }
+                        std.sys.Stdio.eprintln("juan: loaded ${cfg.model} from $dir, port $port")
+                        provide { Local(move model,move path,move es,move en,move gpu), JuanApp(cfg.clone()) } {
+                            if cfg.continuous_batching {
+                                serve_queued(port,opts,cfg)?
+                            } else {
+                                http.serve_with(port,opts,|_ms: u64| -> http.TickAction { http.TickAction.Continue })?
+                            }
+                        }
+                    }
+                } catch {
+                    InvalidModel { detail } => { std.sys.Stdio.eprintln("juan: $detail"); std.sys.Process.exit(1) },
+                    std.sys.Nonzero { .. } => { std.sys.Stdio.eprintln("juan: Hugging Face download failed. Check repository, revision and files."); std.sys.Process.exit(1) },
+                    err => { let _ = err; std.sys.Stdio.eprintln("juan: startup failed, check model files, calibration and port"); std.sys.Process.exit(1) },
+                }
+            }
+        }
+    }
+}
+
+priv fn close_map(move map: std.ReadMap) {
+    try { std.ReadMap.close(move map)? } catch { e => { let _ = e } }
+}
+
+test "model cache separates revisions and rejects traversal" {
+    assert cache_path("/models","","main")? == "/models"
+    assert cache_path("/models","org/juan","v4")? == "/models/org/juan/v4"
+    let invalid = try cache_path("/models","../juan","main")
+    assert invalid is .Err(_)
+}

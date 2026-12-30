@@ -1,0 +1,168 @@
+{
+  "dataset": "eval_ood_811.json",
+  "wall_seconds": 193.45,
+  "decisions_per_sec": 4.19,
+  "exact_1tok_rate": 1.0,
+  "overall_T1": {
+    "temperature": 1.0,
+    "n": 811,
+    "accuracy": 0.836,
+    "nll": 0.4486,
+    "brier": 0.2389,
+    "ece": 0.0457,
+    "selective_accuracy_curve": [
+      {
+        "min_confidence": 0.5,
+        "coverage": 0.9877,
+        "accuracy_accepted": 0.8414
+      },
+      {
+        "min_confidence": 0.7,
+        "coverage": 0.8422,
+        "accuracy_accepted": 0.8873
+      },
+      {
+        "min_confidence": 0.8,
+        "coverage": 0.7448,
+        "accuracy_accepted": 0.9156
+      },
+      {
+        "min_confidence": 0.85,
+        "coverage": 0.6917,
+        "accuracy_accepted": 0.9412
+      },
+      {
+        "min_confidence": 0.9,
+        "coverage": 0.6301,
+        "accuracy_accepted": 0.9432
+      },
+      {
+        "min_confidence": 0.95,
+        "coverage": 0.5438,
+        "accuracy_accepted": 0.9524
+      }
+    ]
+  },
+  "by_task": {
+    "ag_news_4way": {
+      "n": 200,
+      "accuracy": 0.875,
+      "ece": 0.0673,
+      "brier": 0.1976,
+      "nll": 0.4083
+    },
+    "boolq_bin": {
+      "n": 200,
+      "accuracy": 0.94,
+      "ece": 0.0356,
+      "brier": 0.0934,
+      "nll": 0.2144
+    },
+    "es_enterprise_ood": {
+      "n": 61,
+      "accuracy": 0.9016,
+      "ece": 0.0658,
+      "brier": 0.1469,
+      "nll": 0.2648
+    },
+    "strategyqa_bin": {
+      "n": 150,
+      "accuracy": 0.74,
+      "ece": 0.0695,
+      "brier": 0.348,
+      "nll": 0.5206
+    },
+    "xnli_es_3way": {
+      "n": 200,
+      "accuracy": 0.745,
+      "ece": 0.11,
+      "brier": 0.3719,
+      "nll": 0.7252
+    }
+  },
+  "overall_calibrated_global": {
+    "temperature": 1.1,
+    "n": 811,
+    "accuracy": 0.836,
+    "nll": 0.4355,
+    "brier": 0.237,
+    "ece": 0.0367,
+    "selective_accuracy_curve": [
+      {
+        "min_confidence": 0.5,
+        "coverage": 0.9852,
+        "accuracy_accepted": 0.8436
+      },
+      {
+        "min_confidence": 0.7,
+        "coverage": 0.8249,
+        "accuracy_accepted": 0.8894
+      },
+      {
+        "min_confidence": 0.8,
+        "coverage": 0.7139,
+        "accuracy_accepted": 0.9292
+      },
+      {
+        "min_confidence": 0.85,
+        "coverage": 0.6609,
+        "accuracy_accepted": 0.944
+      },
+      {
+        "min_confidence": 0.9,
+        "coverage": 0.5919,
+        "accuracy_accepted": 0.9479
+      },
+      {
+        "min_confidence": 0.95,
+        "coverage": 0.5068,
+        "accuracy_accepted": 0.9538
+      }
+    ]
+  },
+  "overall_calibrated_per_family": {
+    "temperatures": {
+      "global": 1.1,
+      "bool": 1.2,
+      "bool_abstain": 1.55,
+      "mc": 1.04
+    },
+    "n": 811,
+    "accuracy": 0.836,
+    "nll": 0.4236,
+    "brier": 0.2351,
+    "ece": 0.0321,
+    "selective_accuracy_curve": [
+      {
+        "min_confidence": 0.5,
+        "coverage": 0.9766,
+        "accuracy_accepted": 0.846
+      },
+      {
+        "min_confidence": 0.7,
+        "coverage": 0.7842,
+        "accuracy_accepted": 0.9072
+      },
+      {
+        "min_confidence": 0.8,
+        "coverage": 0.6732,
+        "accuracy_accepted": 0.9396
+      },
+      {
+        "min_confidence": 0.85,
+        "coverage": 0.6215,
+        "accuracy_accepted": 0.9444
+      },
+      {
+        "min_confidence": 0.9,
+        "coverage": 0.5351,
+        "accuracy_accepted": 0.9447
+      },
+      {
+        "min_confidence": 0.95,
+        "coverage": 0.4155,
+        "accuracy_accepted": 0.9674
+      }
+    ]
+  }
+}

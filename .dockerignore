@@ -1,0 +1,9 @@
+*
+!*.blood
+!package.lock
+!config/
+!Dockerfile
+!cuda/
+
+!setup/
+!qwen4/

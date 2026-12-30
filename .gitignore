@@ -1,0 +1,8 @@
+.blood/
+target/
+*.out
+.env
+models/
+
+/docs/
+__pycache__/

@@ -1,0 +1,47 @@
+{
+  "dataset_sha256": "86c5a627b0331d8be6ef028f51552c8ec5d3c87b6fa68e0cacdb7552e9bff2c5",
+  "questions": {
+    "ag_news_4way": 200,
+    "boolq_bin": 200,
+    "xnli_es_3way": 200,
+    "strategyqa_bin": 150,
+    "es_enterprise_ood": 61
+  },
+  "correct": {
+    "Clef-2": {
+      "ag_news_4way": 183,
+      "boolq_bin": 185,
+      "xnli_es_3way": 168,
+      "strategyqa_bin": 119,
+      "es_enterprise_ood": 57
+    },
+    "Jev 1.14.0": {
+      "ag_news_4way": 176,
+      "boolq_bin": 190,
+      "xnli_es_3way": 167,
+      "strategyqa_bin": 120,
+      "es_enterprise_ood": 58
+    },
+    "Mega Juan Turbo": {
+      "ag_news_4way": 181,
+      "boolq_bin": 188,
+      "xnli_es_3way": 160,
+      "strategyqa_bin": 108,
+      "es_enterprise_ood": 57
+    },
+    "Juan y Medio": {
+      "ag_news_4way": 179,
+      "boolq_bin": 174,
+      "xnli_es_3way": 163,
+      "strategyqa_bin": 107,
+      "es_enterprise_ood": 51
+    },
+    "Juanito": {
+      "ag_news_4way": 176,
+      "boolq_bin": 176,
+      "xnli_es_3way": 130,
+      "strategyqa_bin": 102,
+      "es_enterprise_ood": 50
+    }
+  }
+}

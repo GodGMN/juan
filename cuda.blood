@@ -1,0 +1,103 @@
+namespace juan
+
+pub shareable extern service GpuDriver {
+    fn open(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn symbol(lib: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @indirect fn qwen4(fp: u64, ids: [u64], language: u64, choices: [u64], mut scores: [f64]) -> i32
+    @indirect fn qwen4_batch(fp: u64, language: u64, data: [u64], mut scores: [f64]) -> i32
+    @indirect fn qwen4_group(fp: u64, ids: [u64], language: u64, choices: [u64], mut scores: [f64], shared: u64) -> i32
+    @indirect fn init(fp: u64, data: [u8]) -> i32
+    @indirect fn start(fp: u64, ids: [u64], offset: u64, previous: u64, skip: u64, mut used: u64) -> u64
+    @indirect fn branches(fp: u64, layout: [u64], count: u64) -> i32
+    @indirect fn block(fp: u64, offsets: [u64], index: u64, bank: u64, past: u64, count: u64, warm: u64) -> i32
+    @indirect fn finish(fp: u64, norm: u64, head: u64, count: u64, mut scores: [f32]) -> i32
+    @indirect fn unlock(fp: u64)
+}
+
+pub struct Gpu {
+    pub branches: u64, pub start: u64, pub block: u64, pub finish: u64, pub unlock: u64,
+    pub offsets: Vec<u64>,
+}
+
+pub fn load_gpu(m: Model, weights: [u8], hip: bool) -> Option<Gpu> needs { GpuDriver } {
+    let size = gpu_size(m.shape)
+    if size == 0 { return .None }
+    let lib = if hip {
+        if size == 14 { GpuDriver.open(c"libjuan_hip_14b.so",2) } else { GpuDriver.open(c"libjuan_hip.so",2) }
+    } else {
+        if size == 14 { GpuDriver.open(c"libjuan_cuda_14b.so",2) } else { GpuDriver.open(c"libjuan_cuda.so",2) }
+    }
+    if lib == 0 { return .None }
+    let init = GpuDriver.symbol(lib,c"juan_init")
+    let start = GpuDriver.symbol(lib,c"juan_start")
+    let branches = GpuDriver.symbol(lib,c"juan_branches")
+    let block = GpuDriver.symbol(lib,c"juan_block")
+    let finish = GpuDriver.symbol(lib,c"juan_finish")
+    let unlock = GpuDriver.symbol(lib,c"juan_unlock")
+    if init == 0 || start == 0 || block == 0 || finish == 0 || unlock == 0 { return .None }
+    let offsets: Vec<u64> = []
+    for l in m.layers {
+        for off in [l.pre,l.post,l.q,l.k,l.v,l.o,l.qn,l.kn,l.gate,l.up,l.down] { offsets.push(off) }
+    }
+    if GpuDriver.init(init,weights) != 0 { return .None }
+    .Some(Gpu { branches, start, block, finish, unlock, offsets: move offsets })
+}
+
+priv fn release_gpu(fp: u64) needs { GpuDriver } {
+    GpuDriver.unlock(fp)
+}
+
+pub fn gpu_run(gpu: Gpu, model: Model, en: bool, ids: [u64], past: u64, warming: bool, layout: [u64], mut cache: BatchCache) -> Vec<f64> needs { GpuDriver } fails { InvalidModel } {
+    let n = ids.len()
+    if n == 0 || past+n > 4096 { fail InvalidModel { detail: "Invalid GPU prefill length" } }
+    let skip = std.num.min(common(cache.ids,ids),n-1)
+    let used = 0u64
+    cache.generation = GpuDriver.start(gpu.start,ids,model.embed,cache.generation,skip,mut used)
+    if cache.generation == 0 { fail InvalidModel { detail: "GPU upload failed" } }
+    defer release_gpu(gpu.unlock)
+    let count = n-used
+    let rows = 1u64
+    if layout.len() > 0 {
+        if used != 0 || gpu.branches == 0 || GpuDriver.branches(gpu.branches,layout,count) != 0 {
+            fail InvalidModel { detail: "Invalid GPU question layout" }
+        }
+        rows = layout.len()-1
+    }
+    for i in 0..model.shape.depth {
+        let at = i*11
+        if GpuDriver.block(gpu.block,gpu.offsets[at..at+11],i,if en { 1u64 } else { 0u64 },past+used,count,if warming { 1u64 } else { 0u64 }) != 0 {
+            fail InvalidModel { detail: "GPU error in block $i" }
+        }
+    }
+    let scores: Vec<f32> = []
+    if !warming {
+        for _i in 0..model.shape.vocab*rows { scores.push(0.0f32) }
+    }
+    if GpuDriver.finish(gpu.finish,model.norm,model.head,count,mut scores) != 0 {
+        fail InvalidModel { detail: "GPU output failed" }
+    }
+    let out = Vec.with_capacity<f64>(scores.len())
+    for score in scores { out.push(score.to_f64()) }
+    out
+}
+
+priv fn gpu_size(s: Shape) -> u64 {
+    if s.kv != 8 || s.dim != 128 || s.vocab != 151936 { return 0 }
+    if s.width == 2560 && s.hidden == 9728 && s.heads == 32 && s.depth == 36 && s.tied && s.theta == 5000000.0 { return 4 }
+    if s.width == 5120 && s.hidden == 17408 && s.heads == 40 && s.depth == 40 && !s.tied && s.theta == 1000000.0 { return 14 }
+    0
+}
+
+test "GPU specializations require matching RoPE, heads and output weights" {
+    let s = Shape { width: 5120, hidden: 17408, heads: 40, depth: 40, tied: false, theta: 1000000.0, kv: 8, dim: 128, vocab: 151936 }
+    assert gpu_size(s) == 14
+    s.tied = true
+    assert gpu_size(s) == 0
+    s.width = 2560
+    s.hidden = 9728
+    s.heads = 32
+    s.depth = 36
+    assert gpu_size(s) == 0
+    s.theta = 5000000.0
+    assert gpu_size(s) == 4
+}

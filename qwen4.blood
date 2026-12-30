@@ -1,0 +1,230 @@
+namespace juan
+
+priv fn q4_prefix(t: Tokenizer, english: bool, v5: bool) -> Vec<u64> fails { InvalidModel } {
+    let start = token_id(t.vocab,"<|im_start|>")?
+    let end = token_id(t.vocab,"<|im_end|>")?
+    let ids: Vec<u64> = [start]
+    let messages: Vec<str> = []
+    if !v5 { messages.push("Reasoning effort is set to off.") }
+    messages.push(system_prompt(english))
+    for text in messages {
+        encode_text(t,"system\n$text",mut ids)
+        ids.push(end)
+        encode_text(t,"\n",mut ids)
+        ids.push(start)
+    }
+    encode_text(t,"user\n",mut ids)
+    ids
+}
+
+priv fn q4_suffix(t: Tokenizer, p: BuiltPrompt, continuation: bool) -> Vec<u64> fails { InvalidModel } {
+    let ids: Vec<u64> = []
+    if continuation {
+        ids.push(token_id(t.vocab,"<|im_end|>")?)
+        encode_text(t,"\n",mut ids)
+        ids.push(token_id(t.vocab,"<|im_start|>")?)
+        encode_text(t,"user\n",mut ids)
+        let bytes = std.bytes.of_str(p.user_prompt)
+        encode_text(t,std.text.from_utf8_lossy(bytes[p.context_bytes..bytes.len()]),mut ids)
+    } else {
+        encode_text(t,p.user_prompt,mut ids)
+    }
+    ids.push(token_id(t.vocab,"<|im_end|>")?)
+    encode_text(t,"\n",mut ids)
+    ids.push(token_id(t.vocab,"<|im_start|>")?)
+    encode_text(t,"assistant\n",mut ids)
+    ids.push(token_id(t.vocab,"<think>")?)
+    ids.push(token_id(t.vocab,"</think>")?)
+    ids
+}
+
+// The v5 joint label set excludes the native numeric 1..5 scale.
+priv fn q4_supported(p: BuiltPrompt) -> bool {
+    !p.valid_tokens.is_empty() && p.valid_tokens[0] != "1"
+}
+
+priv fn q4_same_state(a: BuiltPrompt, b: BuiltPrompt) -> bool {
+    if a.system_prompt != b.system_prompt || a.context_bytes != b.context_bytes { return false }
+    for i in 0u64..a.context_bytes {
+        if a.user_prompt.byte(i) != b.user_prompt.byte(i) { return false }
+    }
+    true
+}
+
+priv fn q4_independent(tok: Tokenizer, fp: u64, lang: u64, prompts: [BuiltPrompt], mut pending: [f64]) needs { GpuDriver } fails { InvalidModel } {
+    let offset = 0u64
+    for p in prompts {
+        let ids = q4_suffix(tok,p,false)?
+        let choices: Vec<u64> = []
+        for token in p.valid_tokens { choices.push(token_id(tok.vocab,token)?) }
+        let end = offset+choices.len()
+        if GpuDriver.qwen4(fp,ids,lang,choices,mut pending[offset..end]) != 0 {
+            fail InvalidModel { detail: "Qwen4 independent prefill failed" }
+        }
+        offset = end
+    }
+}
+
+priv layer Qwen4(move tok: Tokenizer, fp: u64, group: u64, batch: u64, joint: u64, move lengths: Vec<u64>): Predictor needs { GpuDriver } {
+    fn predict(prompts: [BuiltPrompt], mut cache: BatchCache) -> Vec<Vec<TokenLogprob>> fails { InvalidModel } {
+        let rows: Vec<Vec<TokenLogprob>> = []
+        let data: Vec<u64> = []
+        let pending: Vec<f64> = []
+        let begin = 0u64
+        let packed = 0u64
+        for index in 0u64..prompts.len() {
+            let p = prompts[index]
+            let lang = if p.system_prompt == system_prompt(true) { 1u64 } else { 0u64 }
+            let ids = q4_suffix(tok,p,false)?
+            // Cut at the same paragraph boundary even for a single question.
+            let shared = 0u64
+            if group != 0 && p.context_bytes > 0 {
+                let bytes = std.bytes.of_str(p.user_prompt)
+                let context = std.text.from_utf8_lossy(bytes[0..p.context_bytes])
+                let prefix: Vec<u64> = []
+                encode_text(tok,context,mut prefix)
+                if prefix.len() >= 16 && prefix.len() < ids.len() && common(prefix,ids) == prefix.len() {
+                    shared = prefix.len()
+                }
+            }
+            let count = lengths[lang]+ids.len()
+            if count > 4096 { fail InvalidModel { detail: "Prompt exceeds 4096 tokens" } }
+            let choices: Vec<u64> = []
+            let scores: Vec<f64> = []
+            for token in p.valid_tokens {
+                choices.push(token_id(tok.vocab,token)?)
+                scores.push(0.0)
+            }
+            if choices.is_empty() { fail InvalidModel { detail: "No decision tokens" } }
+            let together = joint != 0 && q4_supported(p)
+            if together || batch != 0 {
+                // Charge logical tokens per question even when the context is read once.
+                if together && index > begin { ids = q4_suffix(tok,p,true)? }
+                packed = packed+ids.len()
+                // Row header, input token IDs, then permitted answer IDs.
+                data.push(ids.len())
+                data.push(choices.len())
+                data.push(shared)
+                for id in ids { data.push(id) }
+                for id in choices { data.push(id); pending.push(0.0) }
+            } else {
+                let status = if shared > 0 {
+                    GpuDriver.qwen4_group(group,ids,lang,choices,mut scores,shared)
+                } else {
+                    GpuDriver.qwen4(fp,ids,lang,choices,mut scores)
+                }
+                if status != 0 { fail InvalidModel { detail: "Qwen4 prefill failed" } }
+                pending = move scores
+            }
+            let next = index+1
+            let flush = next-begin == 8 || next == prompts.len()
+            if !flush {
+                flush = if together {
+                    !q4_supported(prompts[next]) || !q4_same_state(p,prompts[next])
+                } else {
+                    batch == 0 || prompts[next].system_prompt != p.system_prompt
+                }
+            }
+            if flush {
+                if together {
+                    let status = if lengths[lang]+packed > 4096 { 2i32 } else { GpuDriver.qwen4_batch(joint,lang,data,mut pending) }
+                    if status == 2 {
+                        q4_independent(tok,fp,lang,prompts[begin..next],mut pending)?
+                    } else if status != 0 {
+                        fail InvalidModel { detail: "Qwen4 joint prefill failed" }
+                    }
+                }
+                if batch != 0 && GpuDriver.qwen4_batch(batch,lang,data,mut pending) != 0 {
+                    fail InvalidModel { detail: "Qwen4 MoE prefill failed" }
+                }
+                let offset = 0u64
+                for j in begin..next {
+                    let row: Vec<TokenLogprob> = []
+                    for token in prompts[j].valid_tokens {
+                        if !std.f64.is_finite(pending[offset]) { fail InvalidModel { detail: "Non-finite Qwen4 score" } }
+                        row.push(TokenLogprob { token: token.clone(), logprob: pending[offset] })
+                        offset = offset+1
+                    }
+                    rows.push(move row)
+                }
+                packed = 0
+                begin = next
+                data.clear()
+                pending.clear()
+            }
+            cache.input_tokens = cache.input_tokens+count
+            cache.output_tokens = cache.output_tokens+1
+            cache.lengths.push(count)
+        }
+        rows
+    }
+}
+
+test "Qwen4 uses its own chat markers and closes thinking before scoring" {
+    let bytes: Vec<u64> = []
+    for i in 0u64..256u64 { bytes.push(i) }
+    let vocab = Map.new<str,u64>()
+    vocab.insert("<|im_start|>",300)
+    vocab.insert("<|im_end|>",301)
+    vocab.insert("<think>",302)
+    vocab.insert("</think>",303)
+    let t = Tokenizer { bytes: move bytes, merges: Map.new(), vocab: move vocab }
+    let p = BuiltPrompt { system_prompt: system_prompt(true), user_prompt: "Q", valid_tokens: ["YES","NO"] }
+    try {
+        let ids = q4_suffix(t,p,false)?
+        assert ids == [81u64,301,10,300,97,115,115,105,115,116,97,110,116,10,302,303]
+        let en = q4_prefix(t,true,false)?
+        let es = q4_prefix(t,false,false)?
+        let trained = q4_prefix(t,true,true)?
+        assert trained.len() < en.len()
+        assert trained[8] == 89
+        assert en != es
+        assert en[0] == 300 && es[0] == 300
+    } catch { InvalidModel { .. } => { assert false } }
+}
+
+// Held-out temperatures from bench/results/calibration_qwen4_v5.json.
+priv fn q4_v5_calibration() -> CalibrationConfig {
+    CalibrationConfig {
+        model: "juan-qwen4-v5", tag: "qwen4_v5_hf",
+        global_temp: 1.1, binary_temp: 1.2, abstain_temp: 1.55, choice_temp: 1.04,
+    }
+}
+
+test "Juan v5 applies the held-out temperature for each decision family" {
+    let cal = q4_v5_calibration()
+    assert temp_for_kind(cal, DecisionKind.Bool) == 1.2
+    assert temp_for_kind(cal, DecisionKind.BoolAbstain) == 1.55
+    assert temp_for_kind(cal, DecisionKind.Choice) == 1.04
+}
+
+test "joint continuation skips exactly one UTF-8 state and preserves chat boundaries" {
+    let bytes: Vec<u64> = []
+    for i in 0u64..256u64 { bytes.push(i) }
+    let vocab = Map.new<str,u64>()
+    vocab.insert("<|im_start|>",300)
+    vocab.insert("<|im_end|>",301)
+    vocab.insert("<think>",302)
+    vocab.insert("</think>",303)
+    let t = Tokenizer { bytes: move bytes, merges: Map.new(), vocab: move vocab }
+    let p = BuiltPrompt { system_prompt: system_prompt(true), user_prompt: "á\n\nQ", context_bytes: 4, valid_tokens: ["YES","NO"] }
+    let continuation = q4_suffix(t,p,true)?
+    assert continuation == [301u64,10,300,117,115,101,114,10,81,301,10,300,97,115,115,105,115,116,97,110,116,10,302,303]
+    let first = q4_suffix(t,p,false)?
+    assert first[0] == 195 && first[1] == 161 && first[4] == 81
+}
+
+test "joint groups require matching context and language and supported labels" {
+    let q = QuestionSpec { id: "p", question: "¿Funciona?", lang: "es", kind: .Bool, choices: [] }
+    let p = build_prompt(q,"París")
+    q.question = "¿En Francia?"
+    assert q4_same_state(p,build_prompt(q,"París"))
+    assert !q4_same_state(p,build_prompt(q,"Paría"))
+    assert !q4_same_state(p,build_prompt(q,""))
+    assert q4_supported(p)
+    q.lang = "en"
+    assert !q4_same_state(p,build_prompt(q,"París"))
+    q.kind = .Score
+    assert !q4_supported(build_prompt(q,"París"))
+    assert encode_health_json(ServerConfig { joint_head: true }).contains("\"joint_head\":true")
+}

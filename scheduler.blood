@@ -1,0 +1,146 @@
+namespace juan
+
+priv struct Answer {
+    rows: Vec<Vec<TokenLogprob>> = [],
+    tokens: u64 = 0,
+    error: str = "",
+}
+
+priv linear struct Job {
+    prompts: Vec<BuiltPrompt>,
+    reply: std.sync.Sink<Answer>,
+}
+
+priv fn finish_job(move job: Job, move answer: Answer) {
+    let Job { reply, .. } = move job
+    let _ = reply.send(move answer)
+    reply.release()
+}
+
+priv fn cancel_job(move job: Job) {
+    finish_job(move job,Answer { error: "GPU scheduler closed" })
+}
+
+priv layer Queued(queue: std.sync.Channel<Job>): Predictor {
+    fn predict(prompts: [BuiltPrompt], mut cache: BatchCache) -> Vec<Vec<TokenLogprob>> fails { InvalidModel } {
+        let rows: Vec<Vec<TokenLogprob>> = []
+        let start = 0u64
+        while start < prompts.len() {
+            let end = std.num.min(start+8,prompts.len())
+            let group: Vec<BuiltPrompt> = []
+            for i in start..end { group.push(prompts[i].clone()) }
+            let ch = std.sync.Channel.new<Answer>(1)
+            defer ch.release()
+            let job = Job { prompts: move group, reply: ch.sink() }
+            match queue.send(move job) {
+                .Ok(()) => (),
+                .Err(.Closed { item }) => cancel_job(move item),
+                .Err(.Full { item }) => cancel_job(move item),
+            }
+            let answer = try { ch.recv()? } catch {
+                std.sync.ChannelClosed {} => fail InvalidModel { detail: "GPU scheduler closed" },
+            }
+            if !answer.error.is_empty() { fail InvalidModel { detail: answer.error.clone() } }
+            cache.input_tokens = cache.input_tokens+answer.tokens
+            cache.output_tokens = cache.output_tokens+answer.rows.len()
+            for row in answer.rows { rows.push(row.clone()) }
+            start = end
+        }
+        rows
+    }
+}
+
+priv layer DecisionWorker(cfg: ServerConfig, queue: std.sync.Channel<Job>): http.WorkerHandler needs { std.sys.Clock } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        provide { Queued(queue) } {
+            http.Outcome.Reply(decision_response(req,cfg,req.route_id()==4u32))
+        }
+    }
+}
+
+priv fn dispatch_jobs(move jobs: Vec<Job>) needs { Predictor } {
+    let prompts: Vec<BuiltPrompt> = []
+    for job in jobs {
+        for p in job.prompts { prompts.push(p.clone()) }
+    }
+    let cache = BatchCache {}
+    let rows = try { Predictor.predict(prompts,mut cache)? } catch {
+        InvalidModel { detail } => {
+            // An overlong prompt must not invalidate another client's request.
+            let retry = jobs.len()>1
+            for job in move jobs {
+                if retry {
+                    let one = Vec.new_linear<Job>()
+                    one.push_linear(move job)
+                    dispatch_jobs(move one)
+                } else {
+                    finish_job(move job,Answer { error: detail.clone() })
+                }
+            }
+            return
+        },
+    }
+    let i = 0u64
+    for job in move jobs {
+        let answer = Answer {}
+        for _p in job.prompts {
+            answer.tokens = answer.tokens+cache.lengths[i]
+            answer.rows.push(rows[i].clone())
+            i = i+1
+        }
+        finish_job(move job,move answer)
+    }
+}
+
+priv fn gpu_loop(queue: std.sync.Channel<Job>) needs { Predictor } {
+    loop {
+        let first = try { queue.recv()? } catch { std.sync.ChannelClosed {} => { return } }
+        let count = first.prompts.len()
+        let jobs = Vec.new_linear<Job>()
+        jobs.push_linear(move first)
+        while count<8 {
+            match queue.try_recv() {
+                .Ok(job) => {
+                    if count+job.prompts.len()>8 || jobs[0].prompts[0].system_prompt != job.prompts[0].system_prompt {
+                        dispatch_jobs(move jobs)
+                        jobs = Vec.new_linear<Job>()
+                        count = 0
+                    }
+                    count = count+job.prompts.len()
+                    jobs.push_linear(move job)
+                },
+                .Err(_) => { break },
+            }
+        }
+        dispatch_jobs(move jobs)
+    }
+}
+
+priv fn serve_queued(port: u16, opts: http.ServeOptions, cfg: ServerConfig) needs { Predictor, http.App, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    let queue = std.sync.Channel.new<Job>(16)
+    defer queue.close_drain(|move job: Job| { cancel_job(move job) })
+    let workers = std.num.min(16u64,http.WorkerPool.max_workers())
+    let pool = http.WorkerPool.new(http.WorkerConfig { workers, offload: http.OffloadOptions { max_in_flight: 64 } })?
+    defer pool.release()
+    provide { DecisionWorker(cfg,queue), http.SseHub.None, http.Ticker.None, http.PipeLane.None, http.Exchange.FromApp } {
+        scope {
+            let runner = fork { gpu_loop(queue) }
+            let handlers = fork { pool.run() }
+            defer queue.close()
+            defer pool.close()
+            let result = try {
+                provide { http.WorkerLane.FromPool(pool) } {
+                    http.serve_exchange(port,opts)?
+                }
+                true
+            } catch {
+                e => { pool.close(); queue.close(); std.tasks.Task.join_ok(move handlers); std.tasks.Task.join_ok(move runner); fail e },
+            }
+            let _ = result
+            pool.close()
+            queue.close()
+            std.tasks.Task.join_ok(move handlers)
+            std.tasks.Task.join_ok(move runner)
+        }
+    }
+}

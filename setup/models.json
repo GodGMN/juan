@@ -1,0 +1,128 @@
+{
+  "juanito": {
+    "adapter_model.safetensors": {
+      "path": "sergiogmn/juan-mini-4b/resolve/115731344de116a3d5d93d4f1fa4ac357b77bf6d/adapter_model.safetensors",
+      "size": 47205296,
+      "digest": "aa7d4ac111bf97ce68b58deafc6f0cb0f86f17fc5fd740ffde42e4c5da9e6db2"
+    },
+    "calibration.json": {
+      "path": "sergiogmn/juan-mini-4b/resolve/115731344de116a3d5d93d4f1fa4ac357b77bf6d/calibration.json",
+      "size": 464,
+      "digest": "ddbee1dca0f0c356f89f13936b5275e7c5dd6555"
+    },
+    "config.json": {
+      "path": "Qwen/Qwen3-4B-Instruct-2507/resolve/cdbee75f17c01a7cc42f958dc650907174af0554/config.json",
+      "size": 727,
+      "digest": "6988f134db143052042f2bd6e0c897bc6a605189"
+    },
+    "model-00001-of-00003.safetensors": {
+      "path": "Qwen/Qwen3-4B-Instruct-2507/resolve/cdbee75f17c01a7cc42f958dc650907174af0554/model-00001-of-00003.safetensors",
+      "size": 3957900840,
+      "digest": "75311d91bb08cf0b882913da464a1e722a31fb44db35208663487efb7a3d8ed6"
+    },
+    "model-00002-of-00003.safetensors": {
+      "path": "Qwen/Qwen3-4B-Instruct-2507/resolve/cdbee75f17c01a7cc42f958dc650907174af0554/model-00002-of-00003.safetensors",
+      "size": 3987450520,
+      "digest": "0b48adbb1f60e901153d91907ba11ce63bd4b8b584482e730f48808d055dfba1"
+    },
+    "model-00003-of-00003.safetensors": {
+      "path": "Qwen/Qwen3-4B-Instruct-2507/resolve/cdbee75f17c01a7cc42f958dc650907174af0554/model-00003-of-00003.safetensors",
+      "size": 99630640,
+      "digest": "7dd39ccca5e4de123c74c14af44c9bf2eb75df33b4614382af0134528e060d5d"
+    },
+    "tokenizer.json": {
+      "path": "Qwen/Qwen3-4B-Instruct-2507/resolve/cdbee75f17c01a7cc42f958dc650907174af0554/tokenizer.json",
+      "size": 11422654,
+      "digest": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    }
+  },
+  "mega": {
+    "adapter.gguf": {
+      "path": "sergiogmn/juan-mega-turbo-35b-a3b/resolve/620e01e433a6cf0ef4de9d018272343011365b4f/adapter.gguf",
+      "size": 216796672,
+      "digest": "0b586236fd61537e2891464ea322a511913afe3cf3d00e7c816772584d7a2312"
+    },
+    "calibration.json": {
+      "path": "sergiogmn/juan-mega-turbo-35b-a3b/resolve/620e01e433a6cf0ef4de9d018272343011365b4f/calibration.json",
+      "size": 270,
+      "digest": "3b7e4cfa9084248338523ad89adb291ad4625ece"
+    },
+    "joint.bin": {
+      "path": "sergiogmn/juan-mega-turbo-35b-a3b/resolve/620e01e433a6cf0ef4de9d018272343011365b4f/joint.bin",
+      "size": 1604164,
+      "digest": "c915be7107f3e57132b04eccd36f9d8ed228fcc8dd36264d59b90c456bfd8257"
+    },
+    "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf": {
+      "path": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/5b8788d17dd22efd7ba0b78c05ac2d02ce35a121/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+      "size": 15537914144,
+      "digest": "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033"
+    },
+    "Qwen4-35B-A3B-ngram-Q8_0.gguf": {
+      "path": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/5b8788d17dd22efd7ba0b78c05ac2d02ce35a121/ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf",
+      "size": 21760487616,
+      "digest": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"
+    }
+  },
+  "medio": {
+    "adapter_model.safetensors": {
+      "path": "sergiogmn/juan-14b/resolve/85ea75fc0d99295e5b8475fb18ee9256c39d5922/adapter_model.safetensors",
+      "size": 83907640,
+      "digest": "e84d8b0435d6141a194a877984b60080adf900049dd1486e95cd2b89d1c59d37"
+    },
+    "calibration.json": {
+      "path": "sergiogmn/juan-14b/resolve/85ea75fc0d99295e5b8475fb18ee9256c39d5922/calibration.json",
+      "size": 465,
+      "digest": "5d70f942db75d8d391070a93b2ce69479fb351ff"
+    },
+    "config.json": {
+      "path": "Qwen/Qwen3-14B/resolve/40c069824f4251a91eefaf281ebe4c544efd3e18/config.json",
+      "size": 728,
+      "digest": "37e7491082573462e8545299cdf6938e8b684e31"
+    },
+    "model-00001-of-00008.safetensors": {
+      "path": "Qwen/Qwen3-14B/resolve/40c069824f4251a91eefaf281ebe4c544efd3e18/model-00001-of-00008.safetensors",
+      "size": 3841788544,
+      "digest": "e942bdbdf08857d16a8fef7d1dae9fceabeb4e84def6043485fe2f6f085dab0e"
+    },
+    "model-00002-of-00008.safetensors": {
+      "path": "Qwen/Qwen3-14B/resolve/40c069824f4251a91eefaf281ebe4c544efd3e18/model-00002-of-00008.safetensors",
+      "size": 3963750816,
+      "digest": "f7c9c6eee628f5ad831d2d1d292e120505e5fcadeb38f88b4d3c4cb86306ccf9"
+    },
+    "model-00003-of-00008.safetensors": {
+      "path": "Qwen/Qwen3-14B/resolve/40c069824f4251a91eefaf281ebe4c544efd3e18/model-00003-of-00008.safetensors",
+      "size": 3963750880,
+      "digest": "dfb8c5df9404b41ad6ae74e8b6b367135f017b4467b884cf71b17c71954f18a9"
+    },
+    "model-00004-of-00008.safetensors": {
+      "path": "Qwen/Qwen3-14B/resolve/40c069824f4251a91eefaf281ebe4c544efd3e18/model-00004-of-00008.safetensors",
+      "size": 3963750880,
+      "digest": "eab286fec759e3e59ab228621aefa0fef14ed56039e06f959e67257d5af7604d"
+    },
+    "model-00005-of-00008.safetensors": {
+      "path": "Qwen/Qwen3-14B/resolve/40c069824f4251a91eefaf281ebe4c544efd3e18/model-00005-of-00008.safetensors",
+      "size": 3963750880,
+      "digest": "97f0dc2992e59da95c466eff6f4fd0c8335843bbc36ed5c913a6f5150748c0e6"
+    },
+    "model-00006-of-00008.safetensors": {
+      "path": "Qwen/Qwen3-14B/resolve/40c069824f4251a91eefaf281ebe4c544efd3e18/model-00006-of-00008.safetensors",
+      "size": 3963750880,
+      "digest": "9e8e76a013cd5e253865b792991e0b410f869b136b3c500079b531b09198e99e"
+    },
+    "model-00007-of-00008.safetensors": {
+      "path": "Qwen/Qwen3-14B/resolve/40c069824f4251a91eefaf281ebe4c544efd3e18/model-00007-of-00008.safetensors",
+      "size": 3963750880,
+      "digest": "0aee70ee6e91dc00d818804fb47f124d13ee4ad5b4a64553e09dbf9391cd5750"
+    },
+    "model-00008-of-00008.safetensors": {
+      "path": "Qwen/Qwen3-14B/resolve/40c069824f4251a91eefaf281ebe4c544efd3e18/model-00008-of-00008.safetensors",
+      "size": 1912371880,
+      "digest": "0d6b92296e326d39bbbaeb32c3ec454ac606da843d4c8ffa8edf010b62b8c9e0"
+    },
+    "tokenizer.json": {
+      "path": "Qwen/Qwen3-14B/resolve/40c069824f4251a91eefaf281ebe4c544efd3e18/tokenizer.json",
+      "size": 11422654,
+      "digest": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    }
+  }
+}

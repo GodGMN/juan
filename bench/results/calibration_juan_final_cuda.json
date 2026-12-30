@@ -1,0 +1,12 @@
+{
+  "model": "juan-qwen4-v5",
+  "tag": "juan_final_cuda_cal1",
+  "temperature_by_family": {
+    "binary": 3.161903,
+    "bool_abstain": 2.445347,
+    "choice": 3.059466,
+    "choice_abstain": 1.984251
+  },
+  "bool_abstain_bias": 0.0,
+  "choice_abstain_bias": 1.195189
+}

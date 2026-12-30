@@ -1,0 +1,14 @@
+services:
+  juan:
+    image: ${JUAN_HIP_IMAGE:-juan:hip}
+    build:
+      target: hip
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - "${JUAN_RENDER_GID:-render}"
+      - "${JUAN_VIDEO_GID:-video}"
+    environment:
+      JUAN_BACKEND: hip
+      JUAN_GPU_WEIGHTS: ${JUAN_GPU_WEIGHTS:-int8}

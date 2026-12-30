@@ -1,0 +1,250 @@
+namespace juan
+
+pub struct TokenLogprob {
+    pub token: str,
+    pub logprob: f64,
+}
+
+@derive(Eq)
+pub enum TypedValue {
+    Bool { val: bool },
+    Text { val: str },
+    Int { val: i64 },
+    Null,
+}
+
+pub struct ProbEntry {
+    pub token: str,
+    pub prob: f64,
+}
+
+pub struct DecisionResult {
+    pub id: str,
+    pub value: TypedValue,
+    pub raw: str,
+    pub abstained: bool,
+    pub confidence: Option<f64>,
+    pub valid_mass: Option<f64>,
+    pub probs: Vec<ProbEntry>,
+    pub abstain_reason: Option<str>,
+}
+
+pub fn round4(x: f64) -> f64 {
+    std.f64.round(x * 10000.0) / 10000.0
+}
+
+pub fn temp_for_kind(cal: CalibrationConfig, kind: DecisionKind) -> f64 {
+    if kind == DecisionKind.BoolAbstain && cal.abstain_temp > 0.0 {
+        cal.abstain_temp
+    } else if kind == DecisionKind.ChoiceAbstain && cal.choice_abstain_temp > 0.0 {
+        cal.choice_abstain_temp
+    } else if is_binary_kind(kind) {
+        cal.binary_temp
+    } else {
+        cal.choice_temp
+    }
+}
+
+pub fn decode_typed_value(q: QuestionSpec, raw: str) -> (TypedValue, bool) {
+    match q.kind {
+        DecisionKind.Bool => {
+            if raw == "SI" || raw == "YES" {
+                return (TypedValue.Bool { val: true }, false)
+            }
+            if raw == "NO" {
+                return (TypedValue.Bool { val: false }, false)
+            }
+            (TypedValue.Null, true)
+        },
+        DecisionKind.BoolAbstain => {
+            if raw == "SI" || raw == "YES" {
+                return (TypedValue.Bool { val: true }, false)
+            }
+            if raw == "NO" {
+                return (TypedValue.Bool { val: false }, false)
+            }
+            (TypedValue.Null, true)
+        },
+        DecisionKind.Choice => {
+            if choice_index(raw) is .Some(idx) {
+                if idx < q.choices.len() {
+                    return (TypedValue.Text { val: q.choices[idx].clone() }, false)
+                }
+            }
+            (TypedValue.Null, true)
+        },
+        DecisionKind.ChoiceAbstain => {
+            if choice_index(raw) is .Some(idx) {
+                if idx < q.choices.len() {
+                    return (TypedValue.Text { val: q.choices[idx].clone() }, false)
+                }
+            }
+            (TypedValue.Null, true)
+        },
+        DecisionKind.Score => {
+            if raw == "1" { return (TypedValue.Int { val: 1i64 }, false) }
+            if raw == "2" { return (TypedValue.Int { val: 2i64 }, false) }
+            if raw == "3" { return (TypedValue.Int { val: 3i64 }, false) }
+            if raw == "4" { return (TypedValue.Int { val: 4i64 }, false) }
+            if raw == "5" { return (TypedValue.Int { val: 5i64 }, false) }
+            (TypedValue.Null, true)
+        },
+    }
+}
+
+pub fn evaluate_decision(
+    q: QuestionSpec,
+    valid_tokens: Vec<str>,
+    candidate_logprobs: Vec<TokenLogprob>,
+    temp: f64,
+    min_confidence: Option<f64>,
+    min_valid_mass: f64,
+) -> DecisionResult {
+    evaluate_with_bias(q,valid_tokens,candidate_logprobs,temp,0.0,min_confidence,min_valid_mass)
+}
+
+pub fn evaluate_with_bias(
+    q: QuestionSpec,
+    valid_tokens: Vec<str>,
+    candidate_logprobs: Vec<TokenLogprob>,
+    temp: f64,
+    bias: f64,
+    min_confidence: Option<f64>,
+    min_valid_mass: f64,
+) -> DecisionResult {
+    let matched_count: u64 = 0u64
+    let matched_scores: Vec<Option<f64>> = []
+    for _i in 0..valid_tokens.len() {
+        matched_scores.push(.None)
+    }
+
+    for entry in candidate_logprobs {
+        if !std.f64.is_finite(entry.logprob) {
+            continue
+        }
+        let tok: str = entry.token.trim()
+        for vi in 0..valid_tokens.len() {
+            if tok == valid_tokens[vi] {
+                match matched_scores[vi] {
+                    .Some(prev) => {
+                        if entry.logprob > prev {
+                            matched_scores[vi] = .Some(entry.logprob)
+                        }
+                    },
+                    .None => {
+                        matched_scores[vi] = .Some(entry.logprob)
+                        matched_count = matched_count + 1u64
+                    },
+                }
+            }
+        }
+    }
+
+    if matched_count > 0u64 {
+        let min_lp: f64 = 1.0e9
+        let valid_mass: f64 = 0.0
+        for vi in 0..valid_tokens.len() {
+            if matched_scores[vi] is .Some(lp) {
+                if lp < min_lp {
+                    min_lp = lp
+                }
+                valid_mass = valid_mass + std.f64.exp(lp)
+            }
+        }
+        let floor_lp: f64 = min_lp - 12.0
+        let t: f64 = if temp < 0.0001 { 0.0001 } else { temp }
+
+        let scaled: Vec<f64> = []
+        let max_scaled: f64 = -1.0e30
+        for vi in 0..valid_tokens.len() {
+            let lp: f64 = match matched_scores[vi] {
+                .Some(v) => v,
+                .None => floor_lp,
+            }
+            let sc: f64 = lp / t
+            if valid_tokens[vi] == "?" { sc = sc + bias }
+            if sc > max_scaled {
+                max_scaled = sc
+            }
+            scaled.push(sc)
+        }
+
+        let exps: Vec<f64> = []
+        let sum_exp: f64 = 0.0
+        for vi in 0..valid_tokens.len() {
+            let e: f64 = std.f64.exp(scaled[vi] - max_scaled)
+            sum_exp = sum_exp + e
+            exps.push(e)
+        }
+
+        let probs: Vec<ProbEntry> = []
+        let best_idx: u64 = 0u64
+        let best_prob: f64 = -1.0
+        for vi in 0..valid_tokens.len() {
+            let p: f64 = round4(exps[vi] / sum_exp)
+            if p > best_prob {
+                best_prob = p
+                best_idx = vi
+            }
+            probs.push(ProbEntry {
+                token: valid_tokens[vi].clone(),
+                prob: p,
+            })
+        }
+
+        let chosen_raw: str = valid_tokens[best_idx].clone()
+        let clamped_mass: f64 = round4(if valid_mass > 1.0 { 1.0 } else { valid_mass })
+
+        if clamped_mass < min_valid_mass {
+            return DecisionResult {
+                id: q.id.clone(),
+                value: TypedValue.Null,
+                raw: move chosen_raw,
+                abstained: true,
+                confidence: .Some(best_prob),
+                valid_mass: .Some(clamped_mass),
+                probs: move probs,
+                abstain_reason: .Some("low_valid_mass"),
+            }
+        }
+
+        if min_confidence is .Some(th) {
+            if best_prob < th {
+                return DecisionResult {
+                    id: q.id.clone(),
+                    value: TypedValue.Null,
+                    raw: move chosen_raw,
+                    abstained: true,
+                    confidence: .Some(best_prob),
+                    valid_mass: .Some(clamped_mass),
+                    probs: move probs,
+                    abstain_reason: .Some("confidence_below_threshold"),
+                }
+            }
+        }
+
+        let (val, abstained): (TypedValue, bool) = decode_typed_value(q, chosen_raw)
+        let reason: Option<str> = if abstained { .Some("model_abstained") } else { .None }
+        return DecisionResult {
+            id: q.id.clone(),
+            value: move val,
+            raw: move chosen_raw,
+            abstained,
+            confidence: .Some(best_prob),
+            valid_mass: .Some(clamped_mass),
+            probs: move probs,
+            abstain_reason: move reason,
+        }
+    }
+
+    DecisionResult {
+        id: q.id.clone(),
+        value: TypedValue.Null,
+        raw: "?",
+        abstained: true,
+        confidence: .None,
+        valid_mass: .None,
+        probs: [],
+        abstain_reason: .Some("missing_scores"),
+    }
+}

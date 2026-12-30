@@ -1,0 +1,17 @@
+--- a/qwen4/prefill.cpp
++++ b/qwen4/prefill.cpp
+@@ -211,6 +211,14 @@
+         for (size_t i=0; i<rows.size(); ++i)
+             score(logits.data()+i*vocab, vocab, rows[i]);
+         std::vector<double> scores(out, out+capacity);
++        if (rows.size()!=1) throw std::runtime_error("single question only");
++        std::ofstream dump("v6pilot/states.bin",std::ios::app|std::ios::binary);
++        int n = choices.front().size();
++        dump.write((char*)&n,4);
++        dump.write((char*)choices.front().data(),4*n);
++        dump.write((char*)scores.data(),8*n);
++        dump.write((char*)hidden.data(),2048*4);
++        if (!dump.flush()) throw std::runtime_error("capture failed");
+         joint->apply(hidden.data(), 2048, choices, scores);
+         std::copy(scores.begin(), scores.end(), out);
+         if (std::getenv("JUAN_QWEN4_TRACE"))

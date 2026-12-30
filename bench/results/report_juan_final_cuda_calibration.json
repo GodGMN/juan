@@ -1,0 +1,152 @@
+{
+  "gpu": "RTX 4070",
+  "model": "juan-qwen4-v5",
+  "dataset": "eval_ood_811",
+  "calibration_cases": 1200,
+  "profile": {
+    "model": "juan-qwen4-v5",
+    "tag": "juan_final_cuda_cal1",
+    "temperature_by_family": {
+      "binary": 3.161903,
+      "bool_abstain": 2.445347,
+      "choice": 3.059466,
+      "choice_abstain": 1.984251
+    },
+    "bool_abstain_bias": 0.0,
+    "choice_abstain_bias": 1.195189
+  },
+  "metrics": {
+    "all": {
+      "default": {
+        "n": 811,
+        "correct": 688,
+        "abstained": 60,
+        "correct_unknown": 52,
+        "delivered_correct": 636,
+        "brier": 0.23515036657213317,
+        "ece10": 0.062617879161529,
+        "median_ms": 345.60799901373684
+      },
+      "calibrated": {
+        "n": 811,
+        "correct": 689,
+        "abstained": 62,
+        "correct_unknown": 53,
+        "delivered_correct": 636,
+        "brier": 0.22729932755856966,
+        "ece10": 0.038172503082614044,
+        "median_ms": 352.68794099101797
+      }
+    },
+    "ag_news_4way": {
+      "default": {
+        "n": 200,
+        "correct": 180,
+        "abstained": 0,
+        "correct_unknown": 0,
+        "delivered_correct": 180,
+        "brier": 0.17780045365,
+        "ece10": 0.0863105,
+        "median_ms": 352.6970730017638
+      },
+      "calibrated": {
+        "n": 200,
+        "correct": 180,
+        "abstained": 0,
+        "correct_unknown": 0,
+        "delivered_correct": 180,
+        "brier": 0.1720634764,
+        "ece10": 0.0350285,
+        "median_ms": 359.90932999993674
+      }
+    },
+    "boolq_bin": {
+      "default": {
+        "n": 200,
+        "correct": 187,
+        "abstained": 0,
+        "correct_unknown": 0,
+        "delivered_correct": 187,
+        "brier": 0.09268892890000001,
+        "ece10": 0.030404499999999998,
+        "median_ms": 376.3907329994254
+      },
+      "calibrated": {
+        "n": 200,
+        "correct": 187,
+        "abstained": 0,
+        "correct_unknown": 0,
+        "delivered_correct": 187,
+        "brier": 0.1073245759,
+        "ece10": 0.05509249999999999,
+        "median_ms": 384.3469855055446
+      }
+    },
+    "es_enterprise_ood": {
+      "default": {
+        "n": 61,
+        "correct": 56,
+        "abstained": 11,
+        "correct_unknown": 11,
+        "delivered_correct": 45,
+        "brier": 0.13638048081967213,
+        "ece10": 0.04529672131147541,
+        "median_ms": 363.25737700099126
+      },
+      "calibrated": {
+        "n": 61,
+        "correct": 57,
+        "abstained": 13,
+        "correct_unknown": 12,
+        "delivered_correct": 45,
+        "brier": 0.11710528557377049,
+        "ece10": 0.08934754098360656,
+        "median_ms": 370.7861970178783
+      }
+    },
+    "strategyqa_bin": {
+      "default": {
+        "n": 150,
+        "correct": 106,
+        "abstained": 0,
+        "correct_unknown": 0,
+        "delivered_correct": 106,
+        "brier": 0.3980664028,
+        "ece10": 0.14851266666666668,
+        "median_ms": 188.30789800267667
+      },
+      "calibrated": {
+        "n": 150,
+        "correct": 106,
+        "abstained": 0,
+        "correct_unknown": 0,
+        "delivered_correct": 106,
+        "brier": 0.34882170386666667,
+        "ece10": 0.04150066666666667,
+        "median_ms": 193.57656849024352
+      }
+    },
+    "xnli_es_3way": {
+      "default": {
+        "n": 200,
+        "correct": 159,
+        "abstained": 49,
+        "correct_unknown": 41,
+        "delivered_correct": 118,
+        "brier": 0.34289950515,
+        "ece10": 0.07543150000000001,
+        "median_ms": 338.89391549746506
+      },
+      "calibrated": {
+        "n": 200,
+        "correct": 159,
+        "abstained": 49,
+        "correct_unknown": 41,
+        "delivered_correct": 118,
+        "brier": 0.34497733095,
+        "ece10": 0.068466,
+        "median_ms": 347.2653409844497
+      }
+    }
+  }
+}

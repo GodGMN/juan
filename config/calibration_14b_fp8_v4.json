@@ -1,0 +1,25 @@
+{
+  "tag": "qwen3_14b_lora_fp8_v4",
+  "model": "mini-jev-14b-v4",
+  "best_temperature": 1.8128,
+  "temperature_by_family": {
+    "binary": 2.3753,
+    "choice": 1.7386
+  },
+  "test_before_T1": {
+    "temperature": 1.0,
+    "n": 901,
+    "accuracy": 0.8291,
+    "nll": 0.6372,
+    "brier": 0.2728,
+    "ece": 0.1111
+  },
+  "test_after_T_opt": {
+    "temperature": 1.8128,
+    "n": 901,
+    "accuracy": 0.8291,
+    "nll": 0.5056,
+    "brier": 0.2432,
+    "ece": 0.035
+  }
+}

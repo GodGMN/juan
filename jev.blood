@@ -1,0 +1,231 @@
+namespace juan
+
+priv struct NamedQuestion {
+    name: str,
+    kind: str,
+    instruction: str,
+    keys: Vec<str> = [],
+    labels: Vec<str> = [],
+    legend: Vec<str> = [],
+}
+
+priv struct BadQuestion { detail: str }
+
+priv fn content(c: std.json.Cursor) -> str fails { std.json.Bad, BadQuestion } {
+    let k = c.kind()?
+    if k == std.json.Kind.Str { return c.as_str()? }
+    if k == std.json.Kind.Object || k == std.json.Kind.Array { return std.text.from_utf8_lossy(c.raw()?) }
+    fail BadQuestion { detail: "Expected a string, object or array" }
+}
+
+priv fn named_question(name: str, c: std.json.Cursor, cfg: ServerConfig) -> NamedQuestion fails { std.json.Bad, BadQuestion } {
+    let kind = c.field("type")?.as_str()?
+    let instruction = name.clone()
+    if c.opt_field("instructions")? is .Some(i) {
+        if i.kind()? != std.json.Kind.Null { instruction = content(i)? }
+    }
+    let q = NamedQuestion { name: name.clone(), kind: kind.clone(), instruction: "" }
+    if kind == "noul" {
+        if c.opt_field("criteria")? is .Some(criteria) {
+            if criteria.kind()? != std.json.Kind.Null {
+                let fields = criteria
+                while fields.next_field()? is .Some(f) {
+                    let key = f.key_str()?
+                    if key != "true" && key != "false" { fail BadQuestion { detail: "Expected true or false criteria" } }
+                    if f.value.kind()? != std.json.Kind.Null {
+                        let description = content(f.value)?
+                        instruction = "$instruction ($key = $description)"
+                    }
+                }
+            }
+        }
+    } else if kind == "choice" || kind == "score" {
+        let criteria = c.field("criteria")?
+        if kind == "choice" {
+            while criteria.next_field()? is .Some(f) {
+                let key = f.key_str()?
+                if q.keys.len() >= 255 { fail BadQuestion { detail: "Maximum 255 choices" } }
+                for existing in q.keys { if existing == key { fail BadQuestion { detail: "Duplicate choice key" } } }
+                let label = key.clone()
+                if f.value.kind()? != std.json.Kind.Null {
+                    let description = content(f.value)?
+                    label = "$key: $description"
+                }
+                q.keys.push(move key)
+                q.labels.push(sanitize_inline(label))
+            }
+        } else {
+            while criteria.next_elem()? is .Some(level) {
+                let idx = q.keys.len()
+                if idx >= 10 { fail BadQuestion { detail: "Maximum 10 score levels" } }
+                q.keys.push("$idx")
+                q.labels.push(sanitize_inline(content(level)?))
+                q.legend.push(std.text.from_utf8_lossy(level.raw()?))
+            }
+        }
+        if q.keys.is_empty() { fail BadQuestion { detail: "Empty criteria" } }
+        for label in q.labels {
+            if label.is_empty() || label.len() > cfg.max_choice_bytes { fail BadQuestion { detail: "Empty or oversized criterion" } }
+        }
+    } else { fail BadQuestion { detail: "Juan supports text questions of type choice, noul or score" } }
+    q.instruction = sanitize_inline(instruction)
+    if q.instruction.len() > cfg.max_question_bytes { fail BadQuestion { detail: "Oversized instructions" } }
+    q
+}
+
+priv fn add_prompts(q: NamedQuestion, context: str, cfg: ServerConfig, mut prompts: Vec<BuiltPrompt>) {
+    if q.keys.len() == 1 { return }
+    let kind = if q.kind == "noul" { DecisionKind.Bool } else { DecisionKind.Choice }
+    // A is shared across groups. Log odds against A put all groups on one scale.
+    let start = 1u64
+    loop {
+        let labels: Vec<str> = []
+        let end = std.num.min(start+9,q.labels.len())
+        if kind == DecisionKind.Choice {
+            labels.push(q.labels[0].clone())
+            for i in start..end { labels.push(q.labels[i].clone()) }
+        }
+        let spec = QuestionSpec { id: q.name.clone(), kind, lang: cfg.default_lang.clone(), question: q.instruction.clone(), choices: move labels }
+        prompts.push(build_prompt(spec,context))
+        if end == q.labels.len() { break }
+        start = end
+    }
+}
+
+priv fn named_probs(q: NamedQuestion, cfg: ServerConfig, prompts: [BuiltPrompt], rows: [Vec<TokenLogprob>]) -> Vec<f64> fails { InvalidModel } {
+    if q.keys.len() == 1 { return [1.0] }
+    let kind = if q.kind == "noul" { DecisionKind.Bool } else { DecisionKind.Choice }
+    let temp = temp_for_kind(cfg.calibration,kind)
+    let logits: Vec<f64> = [0.0]
+    for row in 0u64..prompts.len() {
+        let p = prompts[row]
+        let scores = rows[row]
+        let mass = 0.0
+        let anchor = 0.0
+        for i in 0u64..p.valid_tokens.len() {
+            let found = false
+            for s in scores {
+                if s.token == p.valid_tokens[i] && std.f64.is_finite(s.logprob) {
+                    mass = mass + std.f64.exp(s.logprob)
+                    if i == 0 { anchor = s.logprob } else { logits.push((s.logprob-anchor)/temp) }
+                    found = true
+                    break
+                }
+            }
+            if !found { fail InvalidModel { detail: "Missing decision token" } }
+        }
+        if round4(mass) < cfg.min_valid_mass { fail InvalidModel { detail: "Insufficient valid token mass" } }
+    }
+    let peak = 0.0
+    for x in logits { if x > peak { peak = x } }
+    let total = 0.0
+    for i in 0u64..logits.len() {
+        logits[i] = std.f64.exp(logits[i]-peak)
+        total = total+logits[i]
+    }
+    for i in 0u64..logits.len() { logits[i] = logits[i]/total }
+    logits
+}
+
+priv fn push_answer(mut out: std.bytes.Bytes, q: NamedQuestion, probs: Vec<f64>) {
+    std.json.push_str(mut out,q.name)
+    out.push_str(":{\"type\":")
+    std.json.push_str(mut out,q.kind)
+    if q.kind == "noul" {
+        out.push_str(",\"noul\":")
+        push_f64_json(mut out,probs[0])
+        out.push_byte('}')
+        return
+    }
+    let best = 0u64
+    let expected = 0.0
+    for i in 0u64..probs.len() {
+        if probs[i] > probs[best] { best = i }
+        expected = expected + i.to_f64()*probs[i]
+    }
+    if q.kind == "choice" {
+        out.push_str(",\"choice\":")
+        std.json.push_str(mut out,q.keys[best])
+    } else {
+        out.push_str(",\"score\":")
+        push_f64_json(mut out,expected)
+        out.push_str(",\"legend\":{")
+        for i in 0u64..q.keys.len() {
+            if i > 0 { out.push_byte(',') }
+            std.json.push_str(mut out,q.keys[i])
+            out.push_byte(':')
+            out.push_str(q.legend[i])
+        }
+        out.push_byte('}')
+    }
+    out.push_str(",\"confidence\":")
+    push_f64_json(mut out,probs[best])
+    out.push_str(",\"probabilities\":{")
+    for i in 0u64..q.keys.len() {
+        if i > 0 { out.push_byte(',') }
+        std.json.push_str(mut out,q.keys[i])
+        out.push_byte(':')
+        push_f64_json(mut out,probs[i])
+    }
+    out.push_str("}}")
+}
+
+priv fn named_batch(raw: [u8], cfg: ServerConfig) -> str needs { Predictor } fails { std.json.Bad, BadQuestion, InvalidModel } {
+    let docs = std.json.Cursor.new(raw)
+    let .Some(_) = docs.next_doc()? else { fail BadQuestion { detail: "Empty body" } }
+    if docs.next_doc()? is .Some(_) { fail BadQuestion { detail: "Expected one JSON object" } }
+    let root = std.json.Cursor.new(raw)
+    if root.opt_field("assets")? is .Some(_) { fail BadQuestion { detail: "Juan does not support media assets" } }
+    let model = root.str_or("model","jev-latest")?
+    if model != cfg.model && !model.starts_with("jev-") { fail BadQuestion { detail: "Unknown model" } }
+    let context = sanitize_context(content(root.field("state")?)?)
+    if context.len() > cfg.max_context_bytes || estimate_tokens(context) > cfg.max_context_tokens { fail BadQuestion { detail: "Oversized state" } }
+    let fields = root.field("questions")?
+    let questions: Vec<NamedQuestion> = []
+    while fields.next_field()? is .Some(f) {
+        if questions.len() >= cfg.max_questions { fail BadQuestion { detail: "Too many questions" } }
+        let name = f.key_str()?
+        for q in questions { if q.name == name { fail BadQuestion { detail: "Duplicate question name" } } }
+        questions.push(named_question(name,f.value,cfg)?)
+    }
+    if questions.is_empty() { fail BadQuestion { detail: "Expected named questions" } }
+    let cache = BatchCache {}
+    let prompts: Vec<BuiltPrompt> = []
+    let offsets: Vec<u64> = [0]
+    for q in questions {
+        add_prompts(q,context,cfg,mut prompts)
+        offsets.push(prompts.len())
+    }
+    let rows = Predictor.predict(prompts,mut cache)?
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"model\":")
+    std.json.push_str(mut out,cfg.model)
+    out.push_str(",\"answers\":{")
+    for i in 0u64..questions.len() {
+        if i > 0 { out.push_byte(',') }
+        let probs = named_probs(questions[i],cfg,prompts[offsets[i]..offsets[i+1]],rows[offsets[i]..offsets[i+1]])?
+        push_answer(mut out,questions[i],probs)
+    }
+    out.push_str("},\"usage\":{\"input_tokens\":")
+    out.push_u64(cache.input_tokens)
+    out.push_str(",\"output_tokens\":")
+    out.push_u64(cache.output_tokens)
+    out.push_str("}}")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn detail_response(status: u16, detail: str) -> http.Response {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"detail\":")
+    std.json.push_str(mut out,detail)
+    out.push_byte('}')
+    json_response(status,std.text.from_utf8_lossy(out.view_of()))
+}
+
+priv fn models_response(cfg: ServerConfig) -> http.Response {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"models\":[{\"name\":")
+    std.json.push_str(mut out,cfg.model)
+    out.push_str(",\"description\":\"Juan local text decisions\",\"release_date\":\"\"}]}")
+    json_response(200u16,std.text.from_utf8_lossy(out.view_of()))
+}
