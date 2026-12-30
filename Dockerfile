@@ -15,7 +15,7 @@ WORKDIR /src
 COPY package.blood package.lock ./
 RUN blood pkg fetch
 ENV BLOOD_CC=/usr/bin/clang-19
-COPY *.blood ./
+COPY src/ src/
 RUN blood check && blood --frozen build juan.main -o /juan
 
 FROM base AS runtime

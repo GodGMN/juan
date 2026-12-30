@@ -1,5 +1,6 @@
 *
-!*.blood
+!package.blood
+!src/
 !package.lock
 !config/
 !Dockerfile

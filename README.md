@@ -1,10 +1,54 @@
-<h1><img src="assets/juan.png" alt="Juan" width="180"></h1>
+<p align="center">
+  <img src="assets/juan.png" width="172" alt="Juan">
+</p>
 
-**Juan is a Spanish horse. Ask him a yes-or-no question in English or Spanish and he answers `SI` or `NO`.** Give him a list and he picks a letter. Allow `?` and he can tell you when the text does not say.
+<h1 align="center">One token. One decision.</h1>
 
-Juan packages the [decision harness](api.blood), [Jev-compatible text API](jev.blood), [Blood inference engine](main.blood) and [fine-tuned models](https://huggingface.co/collections/sergiogmn/juan-6b355a460928e785e233bdf4) together. The server keeps both system prompts warm, scores the allowed labels at the final position and returns a typed result and confidence. One binary decision takes one token. There is no chat loop or hosted inference call.
+<p align="center">
+  Juan is a Spanish horse who reads English and Spanish.<br>
+  Ask a yes-or-no question and he answers <strong>SI</strong> or <strong>NO</strong>. Give him a list and he picks one.<br>
+  Run him locally with Docker and get a typed answer, a confidence score and the option to abstain.
+</p>
+
+<p align="center">
+  <a href="#pick-your-horse"><strong>Run Juan</strong></a> ·
+  <a href="https://huggingface.co/collections/sergiogmn/juan-6b355a460928e785e233bdf4">Model weights</a> ·
+  <a href="#use-an-existing-typesafe-client">Switch from Jev</a> ·
+  <a href="INSTALL.md">Installation guide</a>
+</p>
+
+[![POST /v1/decide with “Juan is a Spanish horse.” and “Is Juan a horse?” returns SI, true and 0.9562 confidence on Juanito.](assets/juan-request.gif)](#ask-juan)
+
+## Benchmarks
+
+**Mega Juan Turbo scored 85.57%** across 811 English and Spanish questions, within 2.1 percentage points of Jev and 2.3 of Clef-2.
+
+![Accuracy across five tasks. Clef-2 87.79%, Jev 87.67%, Mega Juan Turbo 85.57%, Juan y Medio 83.11% and Juanito 78.18%.](assets/juan-family-811.png)
+
+We reused these questions during development. Each system ran with its own prompts and runtime.
+
+<details>
+<summary>Full results, hardware and scoring</summary>
+
+| Model | Correct | Accuracy | AG News | BoolQ | XNLI ES | StrategyQA | Business ES |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Clef-2 | 712/811 | 87.79% | 91.5% | 92.5% | 84.0% | 79.3% | 93.4% |
+| Jev 1.14.0 | 711/811 | 87.67% | 88.0% | 95.0% | 83.5% | 80.0% | 95.1% |
+| Mega Juan Turbo | 694/811 | 85.57% | 90.5% | 94.0% | 80.0% | 72.0% | 93.4% |
+| Juan y Medio | 674/811 | 83.11% | 89.5% | 87.0% | 81.5% | 71.3% | 83.6% |
+| Juanito | 634/811 | 78.18% | 88.0% | 88.0% | 65.0% | 68.0% | 82.0% |
+
+We scored exact labels on [811 English and Spanish questions](bench/eval_ood_811.json), including expected abstentions. See the [per-task counts and dataset checksum](bench/results/juan-family-811.json).
+
+Juanito and Juan y Medio are v4 runs with vLLM on an NVIDIA L4, with FP8 for the 14B. Mega Juan Turbo used the final LoRA, mixed decision head and frozen calibration on Blood with IQ3_XXS and a Radeon RX 7900 XTX. Clef-2 used Q4_K_M with llama.cpp. Jev used the TypeSafe API.
+
+[Juan v4 accuracy and calibration](assets/juan-v4-benchmark.png) · [Juan v4 vs. TypeSafe Jev on out-of-distribution data](assets/juan-v4-vs-jev-ood.png)
+
+</details>
 
 ## Pick your horse
+
+Docker packages the [decision harness](src/api.blood), [Jev-compatible text API](src/jev.blood) and [Blood inference engine](src/main.blood) together. Blood keeps both system prompts warm and scores only the allowed answers. Inference runs on your machine, with no hosted API or separate model server.
 
 From this checkout, run **one** of the commands below with Docker Compose v2.30 or newer. While the models are private, export `HF_TOKEN` with read access in your shell first. Only the setup container receives it. Keep the token out of Git and do not share resolved Compose output.
 
@@ -37,10 +81,12 @@ Docker builds the native server. A separate setup container downloads [pinned fi
 ```bash
 curl -fsS http://127.0.0.1:8080/v1/decide \
   -H 'Content-Type: application/json' \
-  -d '{"lang":"es","context":"Juan es un caballo español.","questions":[{"id":"caballo","type":"bool","question":"¿Juan es un caballo?"}]}'
+  -d '{"lang":"en","context":"Juan is a Spanish horse.","questions":[{"id":"horse","type":"bool","question":"Is Juan a horse?"}]}'
 ```
 
-Look for `results.caballo.raw` equal to `"SI"` and `results.caballo.value` equal to `true`. For Jev text workloads, [point the existing SDK at Juan](#use-an-existing-typesafe-client). Media and box questions are unsupported. For premerged weights or offline use see [local installation](INSTALL.md#local-weights).
+Juanito returned `"SI"` in `results.horse.raw`, `true` in `results.horse.value` and `0.9562` in `results.horse.confidence` for the demo above. Scores can vary by model and calibration.
+
+For a Spanish request, set `lang` to `"es"` and try “¿Juan es un caballo?” with “Juan es un caballo español.” For Jev text workloads, [point the existing SDK at Juan](#use-an-existing-typesafe-client). Media and box questions are unsupported. For premerged weights or offline use see [local installation](INSTALL.md#local-weights).
 
 ## Route a support ticket
 
@@ -96,21 +142,3 @@ For direct HTTP calls, use `POST /v1/decide`. It accepts both Juan's native payl
 - Juan's local size limits and minimum valid token mass apply. Insufficient mass returns HTTP 422. Media assets and `box` questions return HTTP 400. Text compatibility does not imply identical predictions or calibration.
 
 CUDA and HIP automatically process up to eight compatible questions together per request. Send multiple questions with the same context to use [parallel inference](INSTALL.md#measuring-grouped-decisions).
-
-## Benchmarks
-
-![Juan family, Clef-2 and Jev compared on 811 decisions](assets/juan-family-811.png)
-
-| Model | Correct | Accuracy | AG News | BoolQ | XNLI ES | StrategyQA | Business ES |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Clef-2 | 712/811 | 87.79% | 91.5% | 92.5% | 84.0% | 79.3% | 93.4% |
-| Jev 1.14.0 | 711/811 | 87.67% | 88.0% | 95.0% | 83.5% | 80.0% | 95.1% |
-| Mega Juan Turbo | 694/811 | 85.57% | 90.5% | 94.0% | 80.0% | 72.0% | 93.4% |
-| Juan y Medio | 674/811 | 83.11% | 89.5% | 87.0% | 81.5% | 71.3% | 83.6% |
-| Juanito | 634/811 | 78.18% | 88.0% | 88.0% | 65.0% | 68.0% | 82.0% |
-
-We scored exact labels on [811 English and Spanish questions](bench/eval_ood_811.json), including expected abstentions. See the [per-task counts and dataset checksum](bench/results/juan-family-811.json). These questions were reused during development.
-
-Juanito and Juan y Medio are v4 runs with vLLM on an NVIDIA L4, with FP8 for the 14B. Mega Juan Turbo used the final LoRA, mixed decision head and frozen calibration on Blood with IQ3_XXS and a Radeon RX 7900 XTX. Clef-2 used Q4_K_M with llama.cpp. Jev used the TypeSafe API. Prompt formats and inference engines varied across systems.
-
-[Juan v4 accuracy and calibration](assets/juan-v4-benchmark.png) · [Juan v4 vs. TypeSafe Jev on out-of-distribution data](assets/juan-v4-vs-jev-ood.png)
