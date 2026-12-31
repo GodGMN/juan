@@ -6,6 +6,8 @@ pub shareable extern service GpuDriver {
     @indirect fn qwen4(fp: u64, ids: [u64], language: u64, choices: [u64], mut scores: [f64]) -> i32
     @indirect fn qwen4_batch(fp: u64, language: u64, data: [u64], mut scores: [f64]) -> i32
     @indirect fn qwen4_group(fp: u64, ids: [u64], language: u64, choices: [u64], mut scores: [f64], shared: u64) -> i32
+    @indirect fn clef_init(fp: u64, limit: u64, questions: u64) -> i32
+    @indirect fn clef(fp: u64, raw: [u8], mut out: [u8]) -> i32
     @indirect fn init(fp: u64, data: [u8]) -> i32
     @indirect fn start(fp: u64, ids: [u64], offset: u64, previous: u64, skip: u64, mut used: u64) -> u64
     @indirect fn branches(fp: u64, layout: [u64], count: u64) -> i32

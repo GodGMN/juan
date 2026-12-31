@@ -1,0 +1,12 @@
+[package]
+name = "juan-clef"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+tiktoken-rs = "0.12"
+serde_json = { version = "1", features = ["preserve_order"] }
+base64 = "0.22"
