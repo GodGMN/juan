@@ -1,5 +1,6 @@
 #include "gpu_engine.hpp"
 #include <cstdlib>
+#include "../image.hpp"
 
 namespace {
 std::unique_ptr<qwen4::Weights> weights;
@@ -13,6 +14,8 @@ void clef_load(int context) {
     model = std::make_unique<qwen4::GpuModel>(*weights, context, false);
 }
 
-std::vector<float> clef_prefill(const uint32_t* ids, size_t count) {
-    return model->clef_hidden(std::vector<int>(ids, ids + count));
+std::vector<float> clef_prefill(const uint32_t* ids, size_t count, const char* image, size_t bytes) {
+    std::vector<int> tokens(ids, ids+count);
+    auto plan = bytes ? juan_image::encode(tokens,image,bytes) : qwen4::VisionPrompt{};
+    return model->clef_hidden(tokens,std::move(plan));
 }

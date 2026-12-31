@@ -3,8 +3,8 @@
 #include <mutex>
 
 void clef_load(int);
-std::vector<float> clef_prefill(const uint32_t*, size_t);
-using Predict = int (*)(const uint32_t*, size_t, const int64_t*, size_t, const int64_t*, size_t, float*);
+std::vector<float> clef_prefill(const uint32_t*, size_t, const char*, size_t);
+using Predict = int (*)(const uint32_t*, size_t, const int64_t*, size_t, const int64_t*, size_t, float*, const char*, size_t);
 extern "C" int clef_tokenizer_init();
 extern "C" int clef_request(const char*, size_t, char*, size_t, size_t, size_t, Predict);
 
@@ -24,10 +24,10 @@ Rows rows(const int64_t* data, size_t n, size_t stride) {
 }
 
 int predict(const uint32_t* ids, size_t n, const int64_t* fields, size_t nf,
-            const int64_t* options, size_t no, float* scores) {
+            const int64_t* options, size_t no, float* scores, const char* image, size_t bytes) {
     try {
         c10::InferenceMode guard;
-        auto hidden = clef_prefill(ids, n);
+        auto hidden = clef_prefill(ids, n, image, bytes);
         if (hidden.size() != n * 2048) throw std::runtime_error("invalid prefill shape");
         const auto device = head.parameters().begin().operator*().device();
         auto h = at::from_blob(hidden.data(), {int64_t(n), 2048}, at::kFloat).to(device);
@@ -39,6 +39,7 @@ int predict(const uint32_t* ids, size_t n, const int64_t* fields, size_t nf,
         if (out.numel() != int64_t(no)) throw std::runtime_error("invalid logits shape");
         std::copy_n(out.data_ptr<float>(), no, scores);
         return 0;
+    } catch (const std::invalid_argument&) { return 1;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "Clef inference: %s\n", e.what());
         return -1;

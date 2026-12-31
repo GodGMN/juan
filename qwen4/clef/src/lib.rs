@@ -118,9 +118,7 @@ fn encode(t: &CoreBPE, req: &Value, limit: usize, max_questions: usize) -> Optio
     let questions = req.get("questions")?.as_object()?;
     if questions.is_empty()
         || questions.len() > max_questions
-        || ["assets", "images", "videos"]
-            .iter()
-            .any(|k| req.get(k).is_some())
+        || ["assets", "videos"].iter().any(|k| req.get(k).is_some())
     {
         return None;
     }
@@ -177,6 +175,12 @@ fn encode(t: &CoreBPE, req: &Value, limit: usize, max_questions: usize) -> Optio
         }
     }
     let mut ids = tok(PREFIX);
+    if req.get("images").is_some() {
+        ids.push(248053);
+        ids.extend([248056; 196]);
+        ids.push(248054);
+        ids.extend(tok("\n"));
+    }
     let suffix = tok(SUFFIX);
     let budget = limit.checked_sub(ids.len() + schema.len() + suffix.len())?;
     ids.extend(tok(&render(req.get("state")?)).into_iter().take(budget));
@@ -240,8 +244,17 @@ fn answer(req: &Value, r: &Record, logits: &[f32]) -> Value {
            "usage":{"input_tokens":r.ids.len(),"output_tokens":0}})
 }
 
-type Predict =
-    extern "C" fn(*const u32, usize, *const i64, usize, *const i64, usize, *mut f32) -> i32;
+type Predict = extern "C" fn(
+    *const u32,
+    usize,
+    *const i64,
+    usize,
+    *const i64,
+    usize,
+    *mut f32,
+    *const u8,
+    usize,
+) -> i32;
 
 #[no_mangle]
 pub extern "C" fn clef_tokenizer_init() -> i32 {
@@ -281,11 +294,24 @@ pub unsafe extern "C" fn clef_request(
                 return -1;
             }
         }
+        let image = match req.get("images") {
+            None => "",
+            Some(Value::Array(items)) if items.len() == 1 => {
+                let Some(data) = items[0].as_str() else {
+                    return -1;
+                };
+                if data.is_empty() || std::env::var_os("JUAN_VISION").is_none() {
+                    return -1;
+                }
+                data
+            }
+            _ => return -1,
+        };
         let Some(r) = encode(TOKENIZER.get().unwrap(), &req, limit, max_questions) else {
             return -1;
         };
         let mut logits = vec![0f32; r.keys.len()];
-        if predict(
+        let status = predict(
             r.ids.as_ptr(),
             r.ids.len(),
             r.fields.as_ptr().cast(),
@@ -293,9 +319,13 @@ pub unsafe extern "C" fn clef_request(
             r.options.as_ptr().cast(),
             r.options.len(),
             logits.as_mut_ptr(),
-        ) != 0
-            || logits.iter().any(|x| !x.is_finite())
-        {
+            image.as_ptr(),
+            image.len(),
+        );
+        if status == 1 {
+            return -1;
+        }
+        if status != 0 || logits.iter().any(|x| !x.is_finite()) {
             return -2;
         }
         let result = answer(&req, &r, &logits).to_string();

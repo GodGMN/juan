@@ -190,6 +190,11 @@ test "TypeSafe named questions preserve keys, positive probability and zero-base
                 let group_json = response_text(grouped)
                 let last = try { std.json.Cursor.new(group_json).field("answers")?.field("q")?.field("probabilities")?.field("k")?.as_f64()? } catch { std.json.Bad { .. } => -1.0 }
                 assert round4(last) == 0.2
+                for media in ["images","videos"] {
+                    let request = "{\"state\":\"x\",\"questions\":{\"q\":{\"type\":\"noul\"}},\"$media\":[\"ignored\"]}"
+                    let denied = http.call(http.Method.Post,"/v1/systemone","",request)
+                    assert denied.status == 400u16
+                }
                 for invalid in ["{\"state\":\"x\",\"questions\":{\"q\":{\"type\":\"box\"}}}", "{\"state\":\"x\",\"questions\":{\"q\":{\"type\":\"score\",\"criteria\":[]}}}", "{\"state\":\"x\",\"questions\":{\"q\":{\"type\":\"noul\"}},\"assets\":{}}"] {
                     let bad = http.call(http.Method.Post,"/v1/systemone","",invalid)
                     assert bad.status == 400u16

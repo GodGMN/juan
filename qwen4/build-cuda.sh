@@ -15,7 +15,7 @@ flags=(-O3 -std=c++20 -arch=sm_89 -Xcompiler=-fPIC -DNDEBUG -DTINTERO_QWEN4_CUDA
 pids=()
 objects=()
 for file in gpu_engine weights hadamard pk_moe; do
-    nvcc "${flags[@]}" --split-compile=6 -c "$work/src/qwen4/$file.cu" -o "$work/$file.o" &
+    nvcc "${flags[@]}" -c "$work/src/qwen4/$file.cu" -o "$work/$file.o" &
     pids+=("$!")
     objects+=("$work/$file.o")
 done

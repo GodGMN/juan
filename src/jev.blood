@@ -175,7 +175,16 @@ priv fn named_batch(raw: [u8], cfg: ServerConfig) -> str needs { Predictor } fai
     let .Some(_) = docs.next_doc()? else { fail BadQuestion { detail: "Empty body" } }
     if docs.next_doc()? is .Some(_) { fail BadQuestion { detail: "Expected one JSON object" } }
     let root = std.json.Cursor.new(raw)
-    if root.opt_field("assets")? is .Some(_) { fail BadQuestion { detail: "Juan does not support media assets" } }
+    if root.opt_field("assets")? is .Some(_) || root.opt_field("videos")? is .Some(_) { fail BadQuestion { detail: "Unsupported media" } }
+    let cache = BatchCache {}
+    if root.opt_field("images")? is .Some(pictures) {
+        if !cfg.images { fail BadQuestion { detail: "Images require Mega Juan Turbo with JUAN_VISION" } }
+        let .Some(first) = pictures.next_elem()? else { fail BadQuestion { detail: "Expected one image" } }
+        cache.image = first.as_str()?
+        if cache.image.is_empty() || cache.image.len() > 1_048_576 || pictures.next_elem()? is .Some(_) {
+            fail BadQuestion { detail: "Expected one base64 image up to 1 MiB" }
+        }
+    }
     let model = root.str_or("model","jev-latest")?
     if model != cfg.model && !model.starts_with("jev-") { fail BadQuestion { detail: "Unknown model" } }
     let context = sanitize_context(content(root.field("state")?)?)
@@ -189,7 +198,6 @@ priv fn named_batch(raw: [u8], cfg: ServerConfig) -> str needs { Predictor } fai
         questions.push(named_question(name,f.value,cfg)?)
     }
     if questions.is_empty() { fail BadQuestion { detail: "Expected named questions" } }
-    let cache = BatchCache {}
     let prompts: Vec<BuiltPrompt> = []
     let offsets: Vec<u64> = [0]
     for q in questions {

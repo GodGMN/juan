@@ -5,7 +5,7 @@ priv fn clef_answer(fp: u64, raw: [u8]) -> http.Response needs { GpuDriver } {
     let out = Vec.with_capacity<u8>(1_048_576)
     for _i in 0u64..1_048_576u64 { out.push(0u8) }
     let n = GpuDriver.clef(fp,raw,mut out)
-    if n == -1 { return detail_response(400u16,"Expected a Clef-2 text state and valid named questions within the schema limits") }
+    if n == -1 { return detail_response(400u16,"Invalid Clef-2 request. Check the state, named questions and optional single base64 PNG or JPEG") }
     if n == -3 { return detail_response(413u16,"Oversized Clef response") }
     if n <= 0 || n.to_u64() > out.len() { return detail_response(500u16,"Clef-2 inference failed") }
     json_response(200u16,std.text.from_utf8_lossy(out[0..n.to_u64()]))

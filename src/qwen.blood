@@ -173,6 +173,7 @@ pub struct Prefix {
 }
 
 pub struct BatchCache {
+    pub image: str = "",
     pub input_tokens: u64 = 0,
     pub lengths: Vec<u64> = [],
     pub output_tokens: u64 = 0,

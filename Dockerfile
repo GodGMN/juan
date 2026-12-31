@@ -79,7 +79,7 @@ FROM mega-hip-base AS mega-hip-build
 RUN apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/rocm.list -o Dir::Etc::sourceparts=- update && apt-get install -y --no-install-recommends hipblas-dev hipcub-dev rocprim-dev && rm -rf /var/lib/apt/lists/*
 COPY --from=tintero /src /tintero/src
 COPY --from=tintero /include /tintero/include
-COPY qwen4/build-hip.sh qwen4/parallel.patch qwen4/joint.hpp qwen4/prefill.cpp /build/
+COPY qwen4/build-hip.sh qwen4/parallel.patch qwen4/joint.hpp qwen4/image.hpp qwen4/prefill.cpp /build/
 ARG JUAN_HIP_ARCH=gfx1151
 RUN bash /build/build-hip.sh /tintero /out
 

@@ -48,6 +48,8 @@ callback = C.CFUNCTYPE(
     ptr(C.c_int64),
     C.c_size_t,
     ptr(C.c_float),
+    C.c_void_p,
+    C.c_size_t,
 )
 lm = torch.from_file(
     str(root / "lm_head.bf16"), size=248320 * 2048, dtype=torch.bfloat16
@@ -76,7 +78,7 @@ def check(req):
     captured = []
 
     @callback
-    def capture(ids, n, fields, nf, opts, no, scores):
+    def capture(ids, n, fields, nf, opts, no, scores, image, size):
         captured.append(
             (
                 ids[:n],

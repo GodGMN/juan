@@ -4,7 +4,7 @@ USER root
 RUN apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/rocm.list -o Dir::Etc::sourceparts=- update && apt-get install -y --no-install-recommends hipblas-dev hipcub-dev rocprim-dev && rm -rf /var/lib/apt/lists/*
 COPY --from=tintero /src /tintero/src
 COPY --from=tintero /include /tintero/include
-COPY build-hip.sh parallel.patch joint.hpp prefill.cpp /src/
+COPY build-hip.sh parallel.patch joint.hpp image.hpp prefill.cpp /src/
 RUN bash /src/build-hip.sh /tintero /build
 
 FROM ${JUAN_HIP_IMAGE}

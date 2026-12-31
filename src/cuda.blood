@@ -4,6 +4,7 @@ pub shareable extern service GpuDriver {
     fn open(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
     fn symbol(lib: u64, name: std.ffi.CStr) -> u64 = "dlsym"
     @indirect fn qwen4(fp: u64, ids: [u64], language: u64, choices: [u64], mut scores: [f64]) -> i32
+    @indirect fn qwen4_image(fp: u64, language: u64, data: [u64], image: [u8], mut scores: [f64]) -> i32
     @indirect fn qwen4_batch(fp: u64, language: u64, data: [u64], mut scores: [f64]) -> i32
     @indirect fn qwen4_group(fp: u64, ids: [u64], language: u64, choices: [u64], mut scores: [f64], shared: u64) -> i32
     @indirect fn clef_init(fp: u64, limit: u64, questions: u64) -> i32

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include "gpu_engine.hpp"
 #include "joint.hpp"
+#include "image.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -186,13 +187,19 @@ extern "C" int juan_qwen4_batch(uint64_t lang, const uint64_t* data, size_t leng
     } catch (const std::exception& e) { return failed(e); }
 }
 
-extern "C" int juan_qwen4_joint(uint64_t lang, const uint64_t* data, size_t length,
+extern "C" int juan_qwen4_image(uint64_t lang, const uint64_t* data, size_t length, const char* image, size_t bytes,
                                  double* out, size_t capacity) {
     std::lock_guard lock(workspace);
     if (!joint || !model || lang > 1 || prefixes[lang].position <= 0) return 1;
     try {
         auto rows = unpack(lang, data, length, out, capacity);
         std::vector<int> tokens, ends;
+        if (bytes) {
+            tokens.push_back(248053);
+            tokens.insert(tokens.end(),196,248056);
+            tokens.push_back(248054);
+            tokens.push_back(198);
+        }
         std::vector<std::vector<int>> choices;
         for (const auto& row : rows) {
             if (row.reuse || row.n > 14) return 1;
@@ -203,6 +210,11 @@ extern "C" int juan_qwen4_joint(uint64_t lang, const uint64_t* data, size_t leng
             choices.emplace_back(row.choices, row.choices+row.n);
         }
         restore(lang, tokens, 0);
+        if (bytes) {
+            std::vector<int> full(prefixes[lang].position,0);
+            full.insert(full.end(),tokens.begin(),tokens.end());
+            model->set_image_prompt(juan_image::encode(full,image,bytes));
+        }
         qwen4::Vec hidden;
         auto logits = model->juan_batch(tokens, ends, end, &hidden);
         if (logits.empty() || logits.size()%rows.size() || hidden.size() != rows.size()*2048)
@@ -217,6 +229,10 @@ extern "C" int juan_qwen4_joint(uint64_t lang, const uint64_t* data, size_t leng
             std::fprintf(stderr, "juan joint rows=%zu tokens=%zu\n", rows.size(), tokens.size());
         return 0;
     } catch (const std::exception& e) { return failed(e); }
+}
+extern "C" int juan_qwen4_joint(uint64_t lang, const uint64_t* data, size_t length,
+                                 double* out, size_t capacity) {
+    return juan_qwen4_image(lang,data,length,nullptr,0,out,capacity);
 }
 #endif
 

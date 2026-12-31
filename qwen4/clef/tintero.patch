@@ -20,7 +20,7 @@
      // and advisory PLE reads. PLE looks ahead by at most two windows.
      Vec prefill_chunk(const int* tokens, int count, bool logits = true, int checkpoint_at = -1,
                        CandidateRows* top20 = nullptr, int system_at = -1, int following = 0);
-+    Vec clef_hidden(const std::vector<int>& tokens);
++    Vec clef_hidden(const std::vector<int>& tokens, VisionPrompt plan);
      Vec prefill(const std::vector<int>& tokens, bool logits = true);
 
      // Drafting with the MTP head or DFlash2 drafter, when the weights include one.
@@ -48,15 +48,16 @@
          // Logits of the last token, or of every token while verifying a draft.
          Vec out_logits;
          if (need_logits) {
-@@ -28658,6 +28664,28 @@
+@@ -28658,6 +28664,29 @@
      if (!following && impl_->ple_stats) impl_->report_ple_stats();
      return out;
  }
-+Vec GpuModel::clef_hidden(const std::vector<int>& tokens) {
++Vec GpuModel::clef_hidden(const std::vector<int>& tokens, VisionPrompt plan) {
 +    auto& s = *impl_;
 +    if (s.width != 2048 || tokens.empty() || tokens.size() > size_t(s.max_ctx) || s.has_mtp || s.has_dflash)
 +        throw std::invalid_argument("invalid Clef prefill");
 +    reset();
++    if (!plan.images.empty()) set_image_prompt(std::move(plan));
 +    struct Restore {
 +        bool& flag;
 +        bool value;

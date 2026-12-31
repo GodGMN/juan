@@ -46,6 +46,8 @@ pub fn main() {
                 try {
                     let cfg = load_config_from_env()?
                     let root = std.sys.Env.var("JUAN_DIR") ?? "models"
+                    let vision = std.sys.Env.var("JUAN_VISION") ?? ""
+                    cfg.images = !vision.is_empty()
                     if std.sys.Env.var("JUAN_CLEF_DIR") is .Some(dir) && !dir.is_empty() {
                         let lib = GpuDriver.open(c"libjuan_clef.so",2)
                         if lib == 0 { fail InvalidModel { detail: "Missing Clef-2 library or dependencies" } }
@@ -87,6 +89,8 @@ pub fn main() {
                             joint = GpuDriver.symbol(lib,c"juan_qwen4_joint")
                             if joint == 0 { fail InvalidModel { detail: "Missing Qwen4 joint head support" } }
                         }
+                        let image = if cfg.images { GpuDriver.symbol(lib,c"juan_qwen4_image") } else { 0u64 }
+                        if cfg.images && (joint == 0 || image == 0) { fail InvalidModel { detail: "Images require the Mega joint library" } }
                         let fp = if v5 { GpuDriver.symbol(lib,c"juan_qwen4_v5") } else { GpuDriver.symbol(lib,c"juan_qwen4") }
                         if fp == 0 { fail InvalidModel { detail: "Missing Qwen4 prefill" } }
                         let group = if joint == 0 && env_u64("JUAN_QWEN4_SHARE",0) != 0 { GpuDriver.symbol(lib,c"juan_qwen4_group") } else { 0u64 }
@@ -109,7 +113,7 @@ pub fn main() {
                         provide { std.tasks.PoolTasks } {
                             // Joint attention may only mix questions from a single request.
                             cfg.continuous_batching = batch != 0 && env_u64("JUAN_CONTINUOUS_BATCHING",1) != 0 && std.tasks.Tasks.carrier_limit() >= 4
-                            provide { Qwen4(move tok,fp,group,batch,joint,move lengths), JuanApp(cfg.clone()) } {
+                            provide { Qwen4(move tok,fp,group,batch,joint,image,move lengths), JuanApp(cfg.clone()) } {
                                 if cfg.continuous_batching {
                                     serve_queued(cfg.port,opts,cfg)?
                                 } else {
@@ -119,6 +123,7 @@ pub fn main() {
                         }
                         return
                     }
+                    if cfg.images { fail InvalidModel { detail: "JUAN_VISION requires Mega or Clef-2" } }
                     if cfg.joint_head { fail InvalidModel { detail: "JUAN_QWEN4_JOINT requires JUAN_QWEN4_GGUF" } }
                     let dir = prepare(root)?
                     let shape = read_shape(std.sys.Fs.read("$dir/config.json")?)?
