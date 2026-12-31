@@ -26,6 +26,7 @@ pub fn encode_health_json(cfg: ServerConfig) -> str {
     std.json.push_str(mut out, cfg.model)
     out.push_str(",\"backend\":")
     std.json.push_str(mut out,cfg.backend)
+    if cfg.images { out.push_str(",\"images\":true") }
     if cfg.joint_head { out.push_str(",\"joint_head\":true") }
     out.push_str(if cfg.continuous_batching { ",\"continuous_batching\":true" } else { ",\"continuous_batching\":false" })
     out.push_str(",\"calibration_tag\":")
@@ -226,7 +227,10 @@ priv fn decision_response(req: http.Request, cfg: ServerConfig, named: bool) -> 
 }
 
 priv fn decide_body(raw: [u8], cfg: ServerConfig, named: bool) -> http.Response needs { Predictor, std.sys.Clock } {
-    let compat = named || try { std.json.Cursor.new(raw).opt_field("state")? is .Some(_) } catch { std.json.Bad { .. } => false }
+    let compat = named || try {
+        let root = std.json.Cursor.new(raw)
+        root.opt_field("state")? is .Some(_) || root.opt_field("images")? is .Some(_) || root.opt_field("videos")? is .Some(_)
+    } catch { std.json.Bad { .. } => false }
     if compat {
         return try { json_response(200u16,named_batch(raw,cfg)?) } catch {
             std.json.Bad { .. } => detail_response(400u16,"Invalid request JSON or field type"),

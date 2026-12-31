@@ -59,7 +59,7 @@ the standard backend. Juan v5 adapters, calibration and refusal thresholds do
 not participate in Clef inference.
 
 Both POST routes, /v1/systemone and /v1/decide, accept the named SystemOne
-schema in this mode. State can be text or JSON. Media inputs are rejected.
+schema in this mode. State can be text or JSON. For PNG or JPEG input, [enable the vision encoder](../vision/README.md). Video is unsupported.
 Questions in one request share evidence. Separate requests always reset the
 backbone and never share joint attention. Responses use the Cloudflare rounding
 rules, so rounded probabilities may sum to slightly more or less than one.

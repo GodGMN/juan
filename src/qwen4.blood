@@ -65,7 +65,7 @@ priv fn q4_independent(tok: Tokenizer, fp: u64, lang: u64, prompts: [BuiltPrompt
     }
 }
 
-priv layer Qwen4(move tok: Tokenizer, fp: u64, group: u64, batch: u64, joint: u64, move lengths: Vec<u64>): Predictor needs { GpuDriver } {
+priv layer Qwen4(move tok: Tokenizer, fp: u64, group: u64, batch: u64, joint: u64, image: u64, move lengths: Vec<u64>): Predictor needs { GpuDriver } {
     fn predict(prompts: [BuiltPrompt], mut cache: BatchCache) -> Vec<Vec<TokenLogprob>> fails { InvalidModel } {
         let rows: Vec<Vec<TokenLogprob>> = []
         let data: Vec<u64> = []
@@ -87,7 +87,7 @@ priv layer Qwen4(move tok: Tokenizer, fp: u64, group: u64, batch: u64, joint: u6
                     shared = prefix.len()
                 }
             }
-            let count = lengths[lang]+ids.len()
+            let count = lengths[lang]+ids.len()+if cache.image.is_empty() { 0u64 } else { 199u64 }
             if count > 4096 { fail InvalidModel { detail: "Prompt exceeds 4096 tokens" } }
             let choices: Vec<u64> = []
             let scores: Vec<f64> = []
@@ -97,6 +97,7 @@ priv layer Qwen4(move tok: Tokenizer, fp: u64, group: u64, batch: u64, joint: u6
             }
             if choices.is_empty() { fail InvalidModel { detail: "No decision tokens" } }
             let together = joint != 0 && q4_supported(p)
+            if !cache.image.is_empty() && (!together || image == 0) { fail InvalidModel { detail: "Image requires joint decision options" } }
             if together || batch != 0 {
                 // Charge logical tokens per question even when the context is read once.
                 if together && index > begin { ids = q4_suffix(tok,p,true)? }
@@ -127,7 +128,10 @@ priv layer Qwen4(move tok: Tokenizer, fp: u64, group: u64, batch: u64, joint: u6
             }
             if flush {
                 if together {
-                    let status = if lengths[lang]+packed > 4096 { 2i32 } else { GpuDriver.qwen4_batch(joint,lang,data,mut pending) }
+                    let status = if !cache.image.is_empty() {
+                        GpuDriver.qwen4_image(image,lang,data,std.bytes.of_str(cache.image),mut pending)
+                    } else if lengths[lang]+packed > 4096 { 2i32 } else { GpuDriver.qwen4_batch(joint,lang,data,mut pending) }
+                    if !cache.image.is_empty() && status != 0 { fail InvalidModel { detail: "Invalid image, vision model or context length" } }
                     if status == 2 {
                         q4_independent(tok,fp,lang,prompts[begin..next],mut pending)?
                     } else if status != 0 {

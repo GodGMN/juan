@@ -48,6 +48,8 @@ docker compose -f compose.horse.yaml -f compose.mega.yaml up --build -d
 
 For Cloudflare's model, see [Clef-2 text decisions on CUDA](qwen4/clef/README.md). This optional build serves named SystemOne questions in Juan using Clef-2 weights.
 
+[Enable PNG and JPEG input](qwen4/vision/README.md) for Mega Juan Turbo or Clef-2 with the optional native vision encoder.
+
 ## Ask Juan
 
 Once [health](http://127.0.0.1:8080/health) is ready, try the demo.

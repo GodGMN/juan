@@ -13,6 +13,7 @@ pub struct CalibrationConfig {
 }
 
 pub struct ServerConfig {
+    pub images: bool = false,
     pub joint_head: bool = false,
     pub continuous_batching: bool = false,
     pub backend: str = "cpu",
