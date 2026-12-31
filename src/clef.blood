@@ -1,0 +1,42 @@
+namespace juan
+
+priv fn clef_answer(fp: u64, raw: [u8]) -> http.Response needs { GpuDriver } {
+    if raw.len() > 1_048_576 { return detail_response(413u16,"Oversized Clef request") }
+    let out = Vec.with_capacity<u8>(1_048_576)
+    for _i in 0u64..1_048_576u64 { out.push(0u8) }
+    let n = GpuDriver.clef(fp,raw,mut out)
+    if n == -1 { return detail_response(400u16,"Expected a Clef-2 text state and valid named questions within the schema limits") }
+    if n == -3 { return detail_response(413u16,"Oversized Clef response") }
+    if n <= 0 || n.to_u64() > out.len() { return detail_response(500u16,"Clef-2 inference failed") }
+    json_response(200u16,std.text.from_utf8_lossy(out[0..n.to_u64()]))
+}
+
+priv layer ClefApp(move cfg: ServerConfig, fp: u64): http.App needs { GpuDriver } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get,"/health",1u32)?
+        b.add(http.Method.Get,"/v1/models",2u32)?
+        b.add_with_plan(http.Method.Post,"/v1/systemone",3u32,http.BodyPlan.Worker {})?
+        b.add_with_plan(http.Method.Post,"/v1/decide",5u32,http.BodyPlan.Worker {})?
+        b.add(http.Method.Get,"/v1/config",4u32)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        if req.route_id() == 1u32 { return json_response(200u16,encode_health_json(cfg)) }
+        if req.route_id() == 2u32 { return models_response(cfg) }
+        if req.route_id() == 4u32 {
+            let tokens = cfg.max_context_tokens
+            let count = cfg.max_questions
+            return json_response(200u16,"{\"model\":\"clef-2\",\"limits\":{\"max_context_tokens\":$tokens,\"max_questions\":$count,\"max_choices\":255}}")
+        }
+        let encoding = req.header("Content-Encoding") ?? "identity"
+        if encoding == "zstd" {
+            let decoded = try { std.compress.zstd.decompress(req.body_bytes(),1_048_576)? } catch {
+                e => { let _ = e; return detail_response(400u16,"Invalid or oversized zstd body") },
+            }
+            return clef_answer(fp,decoded)
+        }
+        if encoding != "identity" { return detail_response(415u16,"Unsupported content encoding") }
+        clef_answer(fp,req.body_bytes())
+    }
+}

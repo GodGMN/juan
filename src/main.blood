@@ -46,6 +46,24 @@ pub fn main() {
                 try {
                     let cfg = load_config_from_env()?
                     let root = std.sys.Env.var("JUAN_DIR") ?? "models"
+                    if std.sys.Env.var("JUAN_CLEF_DIR") is .Some(dir) && !dir.is_empty() {
+                        let lib = GpuDriver.open(c"libjuan_clef.so",2)
+                        if lib == 0 { fail InvalidModel { detail: "Missing Clef-2 library or dependencies" } }
+                        let init = GpuDriver.symbol(lib,c"juan_clef_init")
+                        let fp = GpuDriver.symbol(lib,c"juan_clef")
+                        if init == 0 || fp == 0 || GpuDriver.clef_init(init,cfg.max_context_tokens,cfg.max_questions) != 0 {
+                            fail InvalidModel { detail: "Clef-2 initialization failed" }
+                        }
+                        cfg.model = "clef-2"
+                        cfg.backend = "cuda"
+                        cfg.joint_head = true
+                        cfg.continuous_batching = false
+                        let opts = http.ServeOptions { addr: if cfg.bind_all { http.ANY_ADDR } else { http.LOOPBACK } }
+                        provide { std.tasks.PoolTasks, ClefApp(cfg.clone(),fp) } {
+                            http.serve_with(cfg.port,opts,|_ms: u64| -> http.TickAction { http.TickAction.Continue })?
+                        }
+                        return
+                    }
                     let head_path = std.sys.Env.var("JUAN_QWEN4_JOINT") ?? ""
                     cfg.joint_head = !head_path.is_empty()
                     if std.sys.Env.var("JUAN_QWEN4_GGUF") is .Some(file) && !file.is_empty() {

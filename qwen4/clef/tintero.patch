@@ -1,0 +1,79 @@
+--- a/src/qwen4/weights.cu
++++ b/src/qwen4/weights.cu
+@@ -196,6 +196,13 @@
+             files.push_back(std::make_unique<strata::GgufFile>(shard_path));
+         }
+
++        const char* table = std::getenv("JUAN_CLEF_NGRAM");
++        if (!table || !*table) throw std::invalid_argument("missing JUAN_CLEF_NGRAM");
++        auto ple = std::make_unique<strata::GgufFile>(table);
++        if (ple->tensors().size() != 1 || ple->tensors().front().name != "per_layer_token_embd.weight")
++            throw std::invalid_argument("expected the separate Clef-2 n-gram table");
++        files.push_back(std::move(ple));
++
+         // The draft head ships as a GGUF of its own: either an MTP head (qwen4exp, one extra block
+         // numbered after the main ones) or a DFlash2 drafter (dflash, prefixed with "dflash.").
+         const strata::GgufFile* draft_file = nullptr;
+--- a/src/qwen4/gpu_engine.hpp
++++ b/src/qwen4/gpu_engine.hpp
+@@ -149,6 +149,7 @@
+     // and advisory PLE reads. PLE looks ahead by at most two windows.
+     Vec prefill_chunk(const int* tokens, int count, bool logits = true, int checkpoint_at = -1,
+                       CandidateRows* top20 = nullptr, int system_at = -1, int following = 0);
++    Vec clef_hidden(const std::vector<int>& tokens);
+     Vec prefill(const std::vector<int>& tokens, bool logits = true);
+
+     // Drafting with the MTP head or DFlash2 drafter, when the weights include one.
+--- a/src/qwen4/gpu_engine.cu
++++ b/src/qwen4/gpu_engine.cu
+@@ -26838,7 +26838,7 @@
+     }
+
+     Vec run_chunk(const int* tokens, int M, bool need_logits, CandidateRows* compact = nullptr, bool skip_mtp = false,
+-                  PleReadAhead* ahead = nullptr, bool greedy = false) {
++                  PleReadAhead* ahead = nullptr, bool greedy = false, float* states = nullptr) {
+         if (M <= 0) return {};
+         if (pos + M > max_ctx) throw std::runtime_error("Qwen4 GPU: sequence exceeds allocated context length");
+         for (int m = 0; m < M; ++m) {
+@@ -26924,6 +26924,12 @@
+                                        cudaMemcpyDeviceToDevice, stream), "keep residual rows");
+         }
+
++        if (states) {
++            run_mixer_read(head_mixer, M);
++            check_cuda(cudaMemcpyAsync(states, d_hidden.ptr, size_t(M) * width * sizeof(float),
++                                       cudaMemcpyDeviceToHost, stream), "Clef hidden states");
++            check_cuda(cudaStreamSynchronize(stream), "Clef prefill");
++        }
+         // Logits of the last token, or of every token while verifying a draft.
+         Vec out_logits;
+         if (need_logits) {
+@@ -28658,6 +28664,28 @@
+     if (!following && impl_->ple_stats) impl_->report_ple_stats();
+     return out;
+ }
++Vec GpuModel::clef_hidden(const std::vector<int>& tokens) {
++    auto& s = *impl_;
++    if (s.width != 2048 || tokens.empty() || tokens.size() > size_t(s.max_ctx) || s.has_mtp || s.has_dflash)
++        throw std::invalid_argument("invalid Clef prefill");
++    reset();
++    struct Restore {
++        bool& flag;
++        bool value;
++        ~Restore() { flag = value; }
++    } prompt{s.reading_prompt, s.reading_prompt}, final{s.cache.is_final_prefill_chunk, s.cache.is_final_prefill_chunk};
++    s.reading_prompt = true;
++    s.qsa_prompt_end = int(tokens.size());
++    s.cache.prompt_prefill_tokens += tokens.size();
++    Vec states(tokens.size() * s.width);
++    for (int i = 0; i < int(tokens.size()); i += s.prefill_chunk) {
++        const int n = std::min(int(tokens.size()) - i, s.prefill_chunk);
++        s.cache.is_final_prefill_chunk = i + n == int(tokens.size());
++        s.run_chunk(tokens.data() + i, n, false, nullptr, true, nullptr, false, states.data() + size_t(i) * s.width);
++    }
++    return states;
++}
++
+ Vec GpuModel::prefill(const std::vector<int>& tokens, bool logits) { return impl_->prefill(tokens, logits); }
+ bool GpuModel::has_draft() const { return impl_->has_mtp || impl_->has_dflash; }
+ bool GpuModel::has_dflash() const { return impl_->has_dflash; }

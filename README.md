@@ -46,6 +46,8 @@ docker compose -f compose.horse.yaml -f compose.mega.yaml up --build -d
 
 [GPU options](INSTALL.md#choosing-hardware) · Juanito and Juan y Medio also support CUDA and HIP. For Mega on AMD, add `-f qwen4/compose.hip.yaml` before `up`.
 
+For Cloudflare's model, see [Clef-2 text decisions on CUDA](qwen4/clef/README.md). This optional build serves named SystemOne questions in Juan using Clef-2 weights.
+
 ## Ask Juan
 
 Once [health](http://127.0.0.1:8080/health) is ready, try the demo.
