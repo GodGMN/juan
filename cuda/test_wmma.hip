@@ -12,7 +12,7 @@ constexpr int Group=128;
 int main() {
     constexpr int rows=32;
     std::mt19937 rng(42);
-    for(int cols:{1024,2560,4096,5120,9728,17408}) {
+    for(int cols:{1024,2048,2560,3072,4096,5120,9728,17408}) {
         std::vector<signed char> weights(rows*cols);
         std::vector<float> scales(rows*cols/Group);
         std::vector<B> input(WmmaLimit*cols), output((WmmaLimit+1)*rows);

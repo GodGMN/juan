@@ -23,12 +23,11 @@ pub struct Gpu {
 }
 
 pub fn load_gpu(m: Model, weights: [u8], hip: bool) -> Option<Gpu> needs { GpuDriver } {
-    let size = gpu_size(m.shape)
-    if size == 0 { return .None }
-    let lib = if hip {
-        if size == 14 { GpuDriver.open(c"libjuan_hip_14b.so",2) } else { GpuDriver.open(c"libjuan_hip.so",2) }
-    } else {
-        if size == 14 { GpuDriver.open(c"libjuan_cuda_14b.so",2) } else { GpuDriver.open(c"libjuan_cuda.so",2) }
+    let lib = match dense_variant(m.shape) {
+        DenseVariant.Nano => if hip { GpuDriver.open(c"libjuan_hip_nano.so",2) } else { GpuDriver.open(c"libjuan_cuda_nano.so",2) },
+        DenseVariant.FourB => if hip { GpuDriver.open(c"libjuan_hip.so",2) } else { GpuDriver.open(c"libjuan_cuda.so",2) },
+        DenseVariant.FourteenB => if hip { GpuDriver.open(c"libjuan_hip_14b.so",2) } else { GpuDriver.open(c"libjuan_cuda_14b.so",2) },
+        DenseVariant.Other => 0u64,
     }
     if lib == 0 { return .None }
     let init = GpuDriver.symbol(lib,c"juan_init")
@@ -84,23 +83,36 @@ pub fn gpu_run(gpu: Gpu, model: Model, en: bool, ids: [u64], past: u64, warming:
     out
 }
 
-priv fn gpu_size(s: Shape) -> u64 {
-    if s.kv != 8 || s.dim != 128 || s.vocab != 151936 { return 0 }
-    if s.width == 2560 && s.hidden == 9728 && s.heads == 32 && s.depth == 36 && s.tied && s.theta == 5000000.0 { return 4 }
-    if s.width == 5120 && s.hidden == 17408 && s.heads == 40 && s.depth == 40 && !s.tied && s.theta == 1000000.0 { return 14 }
-    0
+@derive(Copy, Eq)
+priv enum DenseVariant { Nano, FourB, FourteenB, Other }
+
+priv fn dense_variant(s: Shape) -> DenseVariant {
+    if s.kv != 8 || s.dim != 128 || s.vocab != 151936 { return .Other }
+    if s.width == 1024 && s.hidden == 3072 && s.heads == 16 && s.depth == 28 && s.tied && s.theta == 1000000.0 { return .Nano }
+    if s.width == 2560 && s.hidden == 9728 && s.heads == 32 && s.depth == 36 && s.tied && s.theta == 5000000.0 { return .FourB }
+    if s.width == 5120 && s.hidden == 17408 && s.heads == 40 && s.depth == 40 && !s.tied && s.theta == 1000000.0 { return .FourteenB }
+    DenseVariant.Other
 }
 
 test "GPU specializations require matching RoPE, heads and output weights" {
     let s = Shape { width: 5120, hidden: 17408, heads: 40, depth: 40, tied: false, theta: 1000000.0, kv: 8, dim: 128, vocab: 151936 }
-    assert gpu_size(s) == 14
+    assert dense_variant(s) == DenseVariant.FourteenB
     s.tied = true
-    assert gpu_size(s) == 0
+    assert dense_variant(s) == DenseVariant.Other
     s.width = 2560
     s.hidden = 9728
     s.heads = 32
     s.depth = 36
-    assert gpu_size(s) == 0
+    assert dense_variant(s) == DenseVariant.Other
     s.theta = 5000000.0
-    assert gpu_size(s) == 4
+    assert dense_variant(s) == DenseVariant.FourB
+    s.width = 1024
+    s.hidden = 3072
+    s.depth = 28
+    s.heads = 16
+    assert dense_variant(s) == DenseVariant.Other
+    s.theta = 1000000.0
+    assert dense_variant(s) == DenseVariant.Nano
+    s.kv = 4
+    assert dense_variant(s) == DenseVariant.Other
 }

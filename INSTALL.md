@@ -17,7 +17,20 @@ Use `docker compose -f compose.horse.yaml down` to stop the stack and retain the
 
 ## Choosing hardware
 
-[Juan Nano](https://huggingface.co/PolloScript/juan-nano) runs on CPU with `JUAN_HORSE=nano`. Allow 1.3 GB for its model volume, plus space for Docker images. The preset uses the 0.6B BF16 weights and reports `nano` with uncalibrated scores. The Q8 GGUF file and GPU overlays are unsupported for Nano.
+[Juan Nano](https://huggingface.co/PolloScript/juan-nano) defaults to CPU with `JUAN_HORSE=nano`. Allow 1.3 GB for its model volume, plus space for Docker images. The preset uses the 0.6B BF16 weights and reports `nano` with uncalibrated scores. GPU presets use the same checkpoint and quantize it to INT8 at startup. Set `JUAN_GPU_WEIGHTS=bf16` to keep full precision. Nano rejects INT4 because it caused low valid token mass even on simple questions. The Q8 GGUF file is unsupported.
+
+Choose one command for Nano on GPU. For AMD, select the render node for your device.
+
+```sh
+# NVIDIA Ada
+JUAN_HORSE=nano docker compose -f compose.horse.yaml -f compose.cuda.yaml up --build -d
+
+# AMD gfx1151 or gfx1100
+JUAN_HORSE=nano JUAN_RENDER_GID=$(stat -c %g /dev/dri/renderD128) JUAN_VIDEO_GID=$(stat -c %g /dev/kfd) \
+  docker compose -f compose.horse.yaml -f compose.hip.yaml up --build -d
+```
+
+Check `curl -fsS http://127.0.0.1:8080/health` for `"model":"nano"` and either `"backend":"cuda"` or `"backend":"hip"`.
 
 Juanito and Juan y Medio use Qwen3 dense weights and default to CPU. Allow at least 9 GB or 31 GB respectively for the model volume, plus Docker images and enough RAM for weights and working memory. CPU prefill can be slow. For NVIDIA or AMD add `-f compose.cuda.yaml` or `-f compose.hip.yaml` after `-f compose.horse.yaml`. The 14B preset disables the historical FP8 calibration.
 
@@ -97,7 +110,7 @@ curl -fsS -w '\n%{time_total} s\n' http://127.0.0.1:8080/v1/decide \
 
 ## NVIDIA GPU
 
-The optional CUDA library loads merged Juan 4B and 14B BF16 checkpoints on Ada GPUs (SM 8.9, including L4 and RTX 4070). The default CPU build has no CUDA dependency. The GPU image needs NVIDIA Container Toolkit on the host.
+The optional CUDA library loads Juan Nano, 4B and 14B BF16 checkpoints on Ada GPUs (SM 8.9, including L4 and RTX 4070). The default CPU build has no CUDA dependency. The GPU image needs NVIDIA Container Toolkit on the host.
 
 ```sh
 JUAN_WEIGHTS=/absolute/path/to/juan-4b \
@@ -118,9 +131,9 @@ LD_LIBRARY_PATH="$PWD/target:${LD_LIBRARY_PATH:-}" JUAN_BACKEND=cuda \
 
 Blood handles the API, tokenizer, weight layout, layer iteration, prefix selection and decision scoring. The optional CUDA C++ library uses cuBLAS and specialized device kernels. It keeps weights, work buffers and two cached system prefixes and a shared KV workspace in VRAM. Each GPU workspace executes one group at a time. A generation counter prevents reuse of a batch suffix after another request has used the workspace.
 
-## Strix Halo GPU
+## AMD GPU
 
-The HIP image targets AMD gfx1151 on Linux and uses rocBLAS. The host needs a compatible AMD driver and access to KFD and the render device. Use the render node belonging to the APU. On a Ryzen AI Max+ 395 with Radeon 8060S, Juan 4B ran with the trained weights. The 14B INT4 and INT8 smoke tests used synthetic weights with the full tensor shapes and a separate output head. They verified memory allocation and a known output. In a separate Blood HIP INT8 run on a Radeon RX 7900 XTX, trained Juan y Medio weights scored 672/811. That run used a GPU-specific build. The standard HIP image targets Strix Halo.
+The HIP image targets AMD gfx1151 and gfx1100 on Linux and uses rocBLAS. The host needs a compatible AMD driver and access to KFD and the render device. Use the render node belonging to the GPU. On a Ryzen AI Max+ 395 with Radeon 8060S, Juan 4B ran with the trained weights. The 14B INT4 and INT8 smoke tests used synthetic weights with the full tensor shapes and a separate output head. They verified memory allocation and a known output. In a separate Blood HIP INT8 run on a Radeon RX 7900 XTX, trained Juan y Medio weights scored 672/811. That run used a GPU-specific build.
 
 ```sh
 export JUAN_RENDER_GID=$(stat -c %g /dev/dri/renderD128)
@@ -155,9 +168,9 @@ JUAN_WEIGHTS=/absolute/path/to/juan-14b JUAN_MODEL=juan-14b-v4 \
   docker compose -f compose.yaml -f compose.cuda.yaml up --build
 ```
 
-Use the HIP override and group IDs above for Strix Halo. Both GPU Compose overrides default to INT8. Set `JUAN_GPU_WEIGHTS` to `int4`, `int8` or `bf16`. The legacy variable `JUAN_CUDA_WEIGHTS` still works on CUDA. Without either variable the native library uses BF16 for 4B and INT4 for 14B. Quantization runs at startup with a symmetric scale per 128 weights and leaves the checkpoint unchanged. Allow extra device memory for activations, KV storage and the runtime.
+Use the HIP override and group IDs above for Strix Halo. Both GPU Compose overrides default to INT8. Set `JUAN_GPU_WEIGHTS` to `int4`, `int8` or `bf16`. The legacy variable `JUAN_CUDA_WEIGHTS` still works on CUDA. Without either variable the native library uses BF16 for Nano and 4B and INT4 for 14B. Quantization runs at startup with a symmetric scale per 128 weights and leaves the checkpoint unchanged. Allow extra device memory for activations, KV storage and the runtime.
 
-CUDA INT8 uses a fused Tensor Core kernel for prefill chunks up to 32 new tokens. Both backends use a quantized matrix-vector kernel for one position and BF16 projections for larger INT4 chunks. INT4 can change decisions and probabilities. Evaluate trained weights before relying on thresholds. Juan discards the default 4B calibration for 14B. The old FP8 calibration has not been validated on INT4.
+CUDA INT8 uses a fused Tensor Core kernel for prefill chunks up to 32 new tokens. Both backends use a quantized matrix-vector kernel for one position and BF16 projections for larger INT4 chunks. INT4 can change decisions and probabilities. Evaluate trained weights before relying on thresholds. Juan discards the default 4B calibration for Nano and 14B. The old FP8 calibration has not been validated on INT4.
 
 ## Measuring grouped decisions
 

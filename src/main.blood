@@ -40,11 +40,10 @@ priv fn prepare(root: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Proce
 }
 
 priv fn dense_defaults(mut cfg: ServerConfig, s: Shape) {
-    let nano = s.width == 1024 && s.hidden == 3072 && s.heads == 16 && s.depth == 28 &&
-        s.kv == 8 && s.dim == 128 && s.vocab == 151936 && s.tied && s.theta == 1000000.0
-    if !nano && gpu_size(s) != 14 { return }
+    let variant = dense_variant(s)
+    if variant != DenseVariant.Nano && variant != DenseVariant.FourteenB { return }
     if cfg.model == "juan-4b-v4" || cfg.model == "juan" {
-        cfg.model = if nano { "nano" } else { "juan-14b-v4" }
+        cfg.model = if variant == DenseVariant.Nano { "nano" } else { "juan-14b-v4" }
     }
     if cfg.calibration.tag == "qwen3_4b_lora_v4" { cfg.calibration = CalibrationConfig {} }
 }
@@ -183,7 +182,7 @@ pub fn main() {
                             cfg.continuous_batching = device.branches != 0 && env_u64("JUAN_CONTINUOUS_BATCHING",1) != 0 && std.tasks.Tasks.carrier_limit() >= 4
                             std.sys.Stdio.eprintln("juan: ${cfg.backend} ready")
                         } else {
-                            if backend == "cuda" || backend == "hip" { fail InvalidModel { detail: "$backend unavailable or incompatible Juan 4B/14B weights" } }
+                            if backend == "cuda" || backend == "hip" { fail InvalidModel { detail: "$backend unavailable or incompatible Juan Nano/4B/14B weights" } }
                             es = warm(model,map.view_of(),false)
                             en = warm(model,map.view_of(),true)
                             std.sys.Stdio.eprintln("juan: CPU ready")

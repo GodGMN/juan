@@ -26,7 +26,7 @@
 
 Docker downloads the weights and starts the [Blood engine](src/main.blood) and [decision API](src/api.blood) locally. With Docker Compose 2.30+, [clone Juan](INSTALL.md#choose-a-model-from-hugging-face) and choose one command. No Hugging Face token required.
 
-**[Juan Nano](https://huggingface.co/PolloScript/juan-nano)** · 0.6B · CPU · 1.3 GB disk
+**[Juan Nano](https://huggingface.co/PolloScript/juan-nano)** · 0.6B · CPU, CUDA or HIP · 1.3 GB disk
 
 ```bash
 JUAN_HORSE=nano docker compose -f compose.horse.yaml up --build -d
@@ -50,7 +50,7 @@ JUAN_HORSE=medio docker compose -f compose.horse.yaml up --build -d
 docker compose -f compose.horse.yaml -f compose.mega.yaml up --build -d
 ```
 
-[GPU options](INSTALL.md#choosing-hardware) · Juanito and Juan y Medio also support CUDA and HIP. For Mega on AMD, add `-f qwen4/compose.hip.yaml` before `up`.
+[GPU options](INSTALL.md#choosing-hardware) · For Juan Nano, Juanito or Juan y Medio, add `-f compose.cuda.yaml` or `-f compose.hip.yaml` before `up`. For Mega on AMD, add `-f qwen4/compose.hip.yaml` before `up`.
 
 For Cloudflare's model, see [Clef-2 text decisions on CUDA](qwen4/clef/README.md). This optional build serves named SystemOne questions in Juan using Clef-2 weights.
 

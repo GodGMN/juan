@@ -8,7 +8,10 @@
 
 using U = uint64_t;
 constexpr int D=128, K=1024, V=151936, N=4096;
-#ifdef JUAN_14B
+#if defined(JUAN_NANO)
+constexpr int W=1024, Q=2048, H=3072, L=28;
+constexpr float Theta=1000000.f;
+#elif defined(JUAN_14B)
 constexpr int W=5120, Q=5120, H=17408, L=40;
 constexpr float Theta=1000000.f;
 #else
@@ -295,7 +298,7 @@ static int initialize(const char *data,size_t bytes) {
 #ifdef __HIP_PLATFORM_AMD__
     hipDeviceProp_t device{};
     CHECK(hipGetDeviceProperties(&device,0));
-    if(strncmp(device.gcnArchName,"gfx1151",7) || device.warpSize!=32) return -1;
+    if((strncmp(device.gcnArchName,"gfx1151",7) && strncmp(device.gcnArchName,"gfx1100",7)) || device.warpSize!=32) return -1;
 #else
     cudaDeviceProp device{};
     CHECK(cudaGetDeviceProperties(&device,0));
@@ -303,7 +306,12 @@ static int initialize(const char *data,size_t bytes) {
     #endif
     const char *mode=getenv("JUAN_GPU_WEIGHTS");
     if(!mode) mode=getenv("JUAN_CUDA_WEIGHTS");
-#ifdef JUAN_14B
+#ifdef JUAN_NANO
+    if(mode && !strcmp(mode,"int4")) {
+        fprintf(stderr,"Juan Nano requires JUAN_GPU_WEIGHTS=int8 or bf16\n");
+        return -1;
+    }
+#elif defined(JUAN_14B)
     if(!mode) mode="int4";
 #endif
     if(mode && strcmp(mode,"int8") && strcmp(mode,"bf16") && strcmp(mode,"int4")) return -1;
