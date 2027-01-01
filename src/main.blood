@@ -39,6 +39,29 @@ priv fn prepare(root: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Proce
     dir
 }
 
+priv fn dense_defaults(mut cfg: ServerConfig, s: Shape) {
+    let nano = s.width == 1024 && s.hidden == 3072 && s.heads == 16 && s.depth == 28 &&
+        s.kv == 8 && s.dim == 128 && s.vocab == 151936 && s.tied && s.theta == 1000000.0
+    if !nano && gpu_size(s) != 14 { return }
+    if cfg.model == "juan-4b-v4" || cfg.model == "juan" {
+        cfg.model = if nano { "nano" } else { "juan-14b-v4" }
+    }
+    if cfg.calibration.tag == "qwen3_4b_lora_v4" { cfg.calibration = CalibrationConfig {} }
+}
+
+test "Nano replaces Juanito defaults and preserves explicit settings" {
+    let s = Shape { width: 1024, hidden: 3072, heads: 16, depth: 28, tied: true, theta: 1000000.0, kv: 8, dim: 128, vocab: 151936 }
+    let cfg = ServerConfig { model: "juan-4b-v4", calibration: CalibrationConfig { tag: "qwen3_4b_lora_v4" } }
+    dense_defaults(mut cfg,s)
+    assert cfg.model == "nano"
+    assert cfg.calibration.tag == "uncalibrated"
+    cfg.model = "custom"
+    cfg.calibration.tag = "custom-profile"
+    dense_defaults(mut cfg,s)
+    assert cfg.model == "custom"
+    assert cfg.calibration.tag == "custom-profile"
+}
+
 pub fn main() {
     provide { std.Unsafe } {
         provide { GpuDriver } {
@@ -140,10 +163,7 @@ pub fn main() {
                     provide { std.tasks.PoolTasks } {
                         let backend = std.sys.Env.var("JUAN_BACKEND") ?? "auto"
                         if backend != "auto" && backend != "cpu" && backend != "cuda" && backend != "hip" { fail InvalidModel { detail: "Expected auto, cpu, cuda or hip" } }
-                        if gpu_size(model.shape) == 14 {
-                            if cfg.model == "juan-4b-v4" || cfg.model == "juan" { cfg.model = "juan-14b-v4" }
-                            if cfg.calibration.tag == "qwen3_4b_lora_v4" { cfg.calibration = CalibrationConfig {} }
-                        }
+                        dense_defaults(mut cfg,model.shape)
                         let hip = backend == "hip"
                         let gpu: Option<Gpu> = if backend == "cpu" { .None } else { load_gpu(model,map.view_of(),hip) }
                         if backend == "auto" && gpu is .None {

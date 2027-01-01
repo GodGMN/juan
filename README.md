@@ -26,6 +26,12 @@
 
 Docker downloads the weights and starts the [Blood engine](src/main.blood) and [decision API](src/api.blood) locally. With Docker Compose 2.30+, [clone Juan](INSTALL.md#choose-a-model-from-hugging-face) and choose one command. No Hugging Face token required.
 
+**[Juan Nano](https://huggingface.co/PolloScript/juan-nano)** · 0.6B · CPU · 1.3 GB disk
+
+```bash
+JUAN_HORSE=nano docker compose -f compose.horse.yaml up --build -d
+```
+
 **[Juanito](https://huggingface.co/sergiogmn/juan-mini-4b)** · 4B · CPU · 9 GB disk
 
 ```bash

@@ -4,18 +4,20 @@ The Docker build installs a checksum-pinned Blood compiler and builds the binary
 
 ## Choose a model from Hugging Face
 
-Use the [one-command Docker presets](README.md#pick-your-horse) for the three official adapters. All three models are public. You can download them without a Hugging Face account.
+Use the [one-command Docker presets](README.md#pick-your-horse) for Juan Nano, Juanito, Juan y Medio or Mega Juan Turbo. All four models are public. You can download them without a Hugging Face account.
 
 ```bash
 git clone https://github.com/GodGMN/juan.git
 cd juan
 ```
 
-The installer pins each file to a repository revision in [models.json](setup/models.json). It verifies sizes and Hub checksums before activation. Each dense checkpoint combines BF16 Qwen3 shards with its rank-32 adapter. Mega uses the two GGUF shards and a separate LoRA and decision head. Setup runs once per cache version under a volume lock. The server mounts the result read-only. Repeating the command uses the cached files.
+The installer pins each file to a repository revision in [models.json](setup/models.json). It verifies sizes and Hub checksums before activation. Nano ships as a complete BF16 checkpoint. For Juanito and Juan y Medio, the installer combines BF16 Qwen3 shards with the corresponding rank-32 adapter. Mega uses the two GGUF shards and a separate LoRA and decision head. Setup runs once per cache version under a volume lock. The server mounts the result read-only. Repeating the command uses the cached files.
 
 Use `docker compose -f compose.horse.yaml down` to stop the stack and retain the weights. Include the same GPU overlay used for startup. The stopped setup container may retain the token in Docker metadata until removed. Keep access to the Docker daemon restricted. For another HTTP port prefix the command with `JUAN_PORT=8081`.
 
 ## Choosing hardware
+
+[Juan Nano](https://huggingface.co/PolloScript/juan-nano) runs on CPU with `JUAN_HORSE=nano`. Allow 1.3 GB for its model volume, plus space for Docker images. The preset uses the 0.6B BF16 weights and reports `nano` with uncalibrated scores. The Q8 GGUF file and GPU overlays are unsupported for Nano.
 
 Juanito and Juan y Medio use Qwen3 dense weights and default to CPU. Allow at least 9 GB or 31 GB respectively for the model volume, plus Docker images and enough RAM for weights and working memory. CPU prefill can be slow. For NVIDIA or AMD add `-f compose.cuda.yaml` or `-f compose.hip.yaml` after `-f compose.horse.yaml`. The 14B preset disables the historical FP8 calibration.
 
@@ -42,7 +44,7 @@ Place these three files in one directory readable by UID 10001.
 
 - `config.json` for dense Qwen3, with head dimension, RoPE base, RMS epsilon 1e-6 and embedding tying specified.
 - `tokenizer.json` from the matching Qwen3 base, with byte-level BPE, array-form merge pairs and ChatML IDs 151644 and 151645.
-- `model.safetensors` containing the complete model in BF16 with the Juan adapter merged. Use a single shard, standard Transformers tensor names and no quantization. A LoRA tarball alone cannot serve requests.
+- `model.safetensors` containing the complete model in BF16 with any adapters already merged. Use a single shard, standard Transformers tensor names and no quantization. A LoRA tarball alone cannot serve requests.
 
 From the checkout, build once and run offline with a read-only mount.
 

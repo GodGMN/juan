@@ -27,6 +27,16 @@ class SetupTests(unittest.TestCase):
             np.testing.assert_array_equal(weights[name + "weight"].astype(float), [[3, 1.0078125], [5, 1.0078125]])
             np.testing.assert_array_equal(weights["model.embed_tokens.weight"].astype(float), 1)
 
+    def test_nano_keeps_complete_checkpoint_and_restarts_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(install, "fetch", lambda spec, dst: dst.write(Path(spec["path"]).name.encode())):
+                install.install("nano", root)
+            with patch.object(install, "fetch", side_effect=AssertionError):
+                install.install("nano", root)
+            for name in ("config.json", "tokenizer.json", "model.safetensors"):
+                self.assertEqual((root / "nano" / name).read_bytes(), name.encode())
+
     def test_failure_does_not_activate_partial_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

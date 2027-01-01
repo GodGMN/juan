@@ -123,7 +123,7 @@ def install(horse, root):
                 folder / first.name.replace("00001-of", "00002-of"))
             with (folder / "tokenizer.json").open("wb") as out:
                 subprocess.run([sys.executable, HERE / "tokenizer.py", first], stdout=out, check=True)
-        else:
+        elif shards:
             merge(folder, shards)
         tmp = folder / "ready.tmp"
         sizes = {p.name: p.stat().st_size for p in folder.iterdir() if p != tmp}
