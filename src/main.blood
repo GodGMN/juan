@@ -39,6 +39,28 @@ priv fn prepare(root: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Proce
     dir
 }
 
+priv fn dense_defaults(mut cfg: ServerConfig, s: Shape) {
+    let variant = dense_variant(s)
+    if variant != DenseVariant.Nano && variant != DenseVariant.FourteenB { return }
+    if cfg.model == "juan-4b-v4" || cfg.model == "juan" {
+        cfg.model = if variant == DenseVariant.Nano { "nano" } else { "juan-14b-v4" }
+    }
+    if cfg.calibration.tag == "qwen3_4b_lora_v4" { cfg.calibration = CalibrationConfig {} }
+}
+
+test "Nano replaces Juanito defaults and preserves explicit settings" {
+    let s = Shape { width: 1024, hidden: 3072, heads: 16, depth: 28, tied: true, theta: 1000000.0, kv: 8, dim: 128, vocab: 151936 }
+    let cfg = ServerConfig { model: "juan-4b-v4", calibration: CalibrationConfig { tag: "qwen3_4b_lora_v4" } }
+    dense_defaults(mut cfg,s)
+    assert cfg.model == "nano"
+    assert cfg.calibration.tag == "uncalibrated"
+    cfg.model = "custom"
+    cfg.calibration.tag = "custom-profile"
+    dense_defaults(mut cfg,s)
+    assert cfg.model == "custom"
+    assert cfg.calibration.tag == "custom-profile"
+}
+
 pub fn main() {
     provide { std.Unsafe } {
         provide { GpuDriver } {
@@ -140,10 +162,7 @@ pub fn main() {
                     provide { std.tasks.PoolTasks } {
                         let backend = std.sys.Env.var("JUAN_BACKEND") ?? "auto"
                         if backend != "auto" && backend != "cpu" && backend != "cuda" && backend != "hip" { fail InvalidModel { detail: "Expected auto, cpu, cuda or hip" } }
-                        if gpu_size(model.shape) == 14 {
-                            if cfg.model == "juan-4b-v4" || cfg.model == "juan" { cfg.model = "juan-14b-v4" }
-                            if cfg.calibration.tag == "qwen3_4b_lora_v4" { cfg.calibration = CalibrationConfig {} }
-                        }
+                        dense_defaults(mut cfg,model.shape)
                         let hip = backend == "hip"
                         let gpu: Option<Gpu> = if backend == "cpu" { .None } else { load_gpu(model,map.view_of(),hip) }
                         if backend == "auto" && gpu is .None {
@@ -163,7 +182,7 @@ pub fn main() {
                             cfg.continuous_batching = device.branches != 0 && env_u64("JUAN_CONTINUOUS_BATCHING",1) != 0 && std.tasks.Tasks.carrier_limit() >= 4
                             std.sys.Stdio.eprintln("juan: ${cfg.backend} ready")
                         } else {
-                            if backend == "cuda" || backend == "hip" { fail InvalidModel { detail: "$backend unavailable or incompatible Juan 4B/14B weights" } }
+                            if backend == "cuda" || backend == "hip" { fail InvalidModel { detail: "$backend unavailable or incompatible Juan Nano/4B/14B weights" } }
                             es = warm(model,map.view_of(),false)
                             en = warm(model,map.view_of(),true)
                             std.sys.Stdio.eprintln("juan: CPU ready")

@@ -1,4 +1,21 @@
 {
+  "nano": {
+    "config.json": {
+      "path": "PolloScript/juan-nano/resolve/a2eaeb2fcad6ad16f0be3d112b588fae9995645f/config.json",
+      "size": 749,
+      "digest": "31131a4db9c0354cf412de242d6b5cd8bace2769"
+    },
+    "model.safetensors": {
+      "path": "PolloScript/juan-nano/resolve/a2eaeb2fcad6ad16f0be3d112b588fae9995645f/model.safetensors",
+      "size": 1192135096,
+      "digest": "304a4829df84d69b09bee73daf5ad4fd249edd5078f4a65aa11fa9a19ff08fba"
+    },
+    "tokenizer.json": {
+      "path": "PolloScript/juan-nano/resolve/a2eaeb2fcad6ad16f0be3d112b588fae9995645f/tokenizer.json",
+      "size": 11422654,
+      "digest": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    }
+  },
   "juanito": {
     "adapter_model.safetensors": {
       "path": "sergiogmn/juan-mini-4b/resolve/115731344de116a3d5d93d4f1fa4ac357b77bf6d/adapter_model.safetensors",
