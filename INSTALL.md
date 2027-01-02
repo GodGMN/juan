@@ -17,7 +17,7 @@ Use `docker compose -f compose.horse.yaml down` to stop the stack and retain the
 
 ## Choosing hardware
 
-[Juan Nano](https://huggingface.co/PolloScript/juan-nano) defaults to CPU with `JUAN_HORSE=nano`. Allow 1.3 GB for its model volume, plus space for Docker images. The preset uses the 0.6B BF16 weights and reports `nano` with uncalibrated scores. GPU presets use the same checkpoint and quantize it to INT8 at startup. Set `JUAN_GPU_WEIGHTS=bf16` to keep full precision. Nano rejects INT4 because it caused low valid token mass even on simple questions. The Q8 GGUF file is unsupported.
+[Juan Nano](https://huggingface.co/PolloScript/juan-nano) defaults to CPU with `JUAN_HORSE=nano`. Allow 1.3 GB for its model volume, plus space for Docker images. The preset uses the 0.6B BF16 weights and reports `nano` with uncalibrated scores. CUDA and HIP keep Nano in BF16 by default. Set `JUAN_GPU_WEIGHTS=int8` to reduce GPU memory use. Nano rejects INT4 because it caused low valid token mass even on simple questions. The Q8 GGUF file is unsupported.
 
 Choose one command for Nano on GPU. For AMD, select the render node for your device.
 
@@ -143,7 +143,7 @@ JUAN_WEIGHTS=/absolute/path/to/juan-4b JUAN_GPU_WEIGHTS=int8 \
 curl -fsS http://127.0.0.1:8080/health
 ```
 
-Check for `"backend":"hip"`. Start with INT8 for short decisions on gfx1151. For 2–96 new tokens the WMMA kernel dequantizes weights in registers while multiplying them. Longer prefills still use rocBLAS with a temporary BF16 matrix. Benchmark BF16 as well if your requests usually exceed this range. Small probability changes are possible near decision thresholds.
+Check for `"backend":"hip"`. For 4B and 14B, start with INT8 for short decisions on gfx1151. For 2–96 new tokens the WMMA kernel dequantizes weights in registers while multiplying them. Longer prefills still use rocBLAS with a temporary BF16 matrix. Benchmark BF16 as well if your requests usually exceed this range. Small probability changes are possible near decision thresholds.
 
 Run `python3 scripts/bench_tickets.py` for 1,000 individual ticket classifications and `python3 scripts/bench_groups.py --grouped-only` for 125 requests of eight binary questions. The ticket workload rotates ten messages with distinct IDs. Both use local HTTP after warmup. Compare the same workload across configurations.
 
@@ -168,7 +168,7 @@ JUAN_WEIGHTS=/absolute/path/to/juan-14b JUAN_MODEL=juan-14b-v4 \
   docker compose -f compose.yaml -f compose.cuda.yaml up --build
 ```
 
-Use the HIP override and group IDs above for Strix Halo. Both GPU Compose overrides default to INT8. Set `JUAN_GPU_WEIGHTS` to `int4`, `int8` or `bf16`. The legacy variable `JUAN_CUDA_WEIGHTS` still works on CUDA. Without either variable the native library uses BF16 for Nano and 4B and INT4 for 14B. Quantization runs at startup with a symmetric scale per 128 weights and leaves the checkpoint unchanged. Allow extra device memory for activations, KV storage and the runtime.
+Use the HIP override and group IDs above for Strix Halo. Both GPU Compose overrides default to `JUAN_GPU_WEIGHTS=auto`, which selects BF16 for Nano and INT8 for 4B and 14B. Set `JUAN_GPU_WEIGHTS` to `int4`, `int8` or `bf16`. The legacy variable `JUAN_CUDA_WEIGHTS` still works on CUDA. Without either variable the native library uses BF16 for Nano and 4B and INT4 for 14B. Quantization runs at startup with a symmetric scale per 128 weights and leaves the checkpoint unchanged. Allow extra device memory for activations, KV storage and the runtime.
 
 CUDA INT8 uses a fused Tensor Core kernel for prefill chunks up to 32 new tokens. Both backends use a quantized matrix-vector kernel for one position and BF16 projections for larger INT4 chunks. INT4 can change decisions and probabilities. Evaluate trained weights before relying on thresholds. Juan discards the default 4B calibration for Nano and 14B. The old FP8 calibration has not been validated on INT4.
 

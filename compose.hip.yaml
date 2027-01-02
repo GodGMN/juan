@@ -11,4 +11,4 @@ services:
       - "${JUAN_VIDEO_GID:-video}"
     environment:
       JUAN_BACKEND: hip
-      JUAN_GPU_WEIGHTS: ${JUAN_GPU_WEIGHTS:-int8}
+      JUAN_GPU_WEIGHTS: ${JUAN_GPU_WEIGHTS:-auto}

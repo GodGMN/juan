@@ -303,21 +303,26 @@ static int initialize(const char *data,size_t bytes) {
     cudaDeviceProp device{};
     CHECK(cudaGetDeviceProperties(&device,0));
     if(device.major*10+device.minor<89) return -1;
-    #endif
+#endif
     const char *mode=getenv("JUAN_GPU_WEIGHTS");
     if(!mode) mode=getenv("JUAN_CUDA_WEIGHTS");
 #ifdef JUAN_NANO
-    if(mode && !strcmp(mode,"int4")) {
+    if(!mode || !strcmp(mode,"auto")) mode="bf16";
+    if(!strcmp(mode,"int4")) {
         fprintf(stderr,"Juan Nano requires JUAN_GPU_WEIGHTS=int8 or bf16\n");
         return -1;
     }
 #elif defined(JUAN_14B)
     if(!mode) mode="int4";
+    else if(!strcmp(mode,"auto")) mode="int8";
+#else
+    if(!mode) mode="bf16";
+    else if(!strcmp(mode,"auto")) mode="int8";
 #endif
-    if(mode && strcmp(mode,"int8") && strcmp(mode,"bf16") && strcmp(mode,"int4")) return -1;
+    if(strcmp(mode,"int8") && strcmp(mode,"bf16") && strcmp(mode,"int4")) return -1;
     CHECK(cublasCreate(&handle));
-    int4_mode=mode && !strcmp(mode,"int4");
-    compact=int4_mode || (mode && !strcmp(mode,"int8"));
+    int4_mode=!strcmp(mode,"int4");
+    compact=int4_mode || !strcmp(mode,"int8");
     if(compact) {
         U header;
         memcpy(&header,data,8);
